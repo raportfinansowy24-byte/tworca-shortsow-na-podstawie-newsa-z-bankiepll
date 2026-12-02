@@ -117,7 +117,7 @@ export function isAutopilotRetryDue(
 }
 
 export function isTransientAutopilotProviderError(error: string): boolean {
-  return /HTTP\\s*(?:403|408|425|429|5\\d\\d)|timeout|timed?\\s*out|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|network error|generator AI nie zwrócił poprawnego scenariusza|provider.*(?:unavailable|overload|rate.?limit)/iu.test(String(error || ''));
+  return /HTTP\s*(?:403|408|425|429|5\d\d)|timeout|timed?\s*out|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|network error|generator AI nie zwrócił poprawnego scenariusza|provider.*(?:unavailable|overload|rate.?limit)/iu.test(String(error || ''));
 }
 
 /**
