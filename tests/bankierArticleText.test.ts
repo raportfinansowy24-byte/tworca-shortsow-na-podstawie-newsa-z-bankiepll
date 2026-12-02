@@ -60,6 +60,15 @@ await assert.rejects(
   () => fetchBankierArticleText('http://www.bankier.pl/wiadomosc/test', async () => new Response('')),
   /wyłącznie z HTTPS Bankier.pl/
 );
+let redirectRequests = 0;
+await assert.rejects(
+  () => fetchBankierArticleText('https://www.bankier.pl/wiadomosc/test', async () => {
+    redirectRequests += 1;
+    return new Response(null, { status: 302, headers: { location: 'https://evil.example/collect' } });
+  }),
+  /przekierować poza dozwoloną domenę/
+);
+assert.equal(redirectRequests, 1, 'external redirect must be rejected before making a second request');
 await assert.rejects(
   () => fetchBankierArticleText('https://www.bankier.pl/wiadomosc/test', async () =>
     new Response('<html><meta name="description" content="Short RSS summary"></html>', { status: 200 })
