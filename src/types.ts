@@ -416,6 +416,7 @@ export interface AutopilotRetryItem {
   lastFailedAt: string;
   lastFailedJobId?: string;
   retryPayloadJobId?: string;
+  deferredUntil?: string;
 }
 
 export interface AutopilotSchedulerState {

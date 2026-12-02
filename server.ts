@@ -88,7 +88,7 @@ import { buildStockClipSamplingFilter, isTrustedStockVideoDownloadUrl, stockClip
 import { cleanStockSearchQuery, scoreStockCandidateSoftAvoidance } from './src/server/stockCandidatePolicy';
 import { buildSourceEvidenceVisual, fillMissingSourceEvidence, resolveStockWithEvidenceFallback, resolveStockWithVerifiedEvidenceFallback } from './src/server/sourceEvidenceVisual';
 import { buildBankierSourceEvidenceText, extractBankierRssArticleText, fetchBankierArticleText } from './src/server/bankierArticleText';
-import { findLegacyFailedAutopilotArticleUrl, getNextPendingAutopilotRetry, isAutopilotRetryDue, isAutopilotRetryExhausted, isTransientAutopilotProviderError, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
+import { findLegacyFailedAutopilotArticleUrl, getAutopilotRetryDeferredUntil, getNextPendingAutopilotRetry, isAutopilotRetryDue, isAutopilotRetryExhausted, isTransientAutopilotProviderError, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
 import { GEMINI_PRIMARY_MODEL, getGeminiApiKeys, getRotatedGeminiApiKeys, getGeminiFallbackModels, withGeminiModelFallback } from './src/server/modelRouting';
 import { fetchOfferCatalogCategory, resolveOfferCatalogSourceBase } from './src/server/offerCatalogFetch';
 import { GEMINI_NARRATION_REVISION_BUDGET_MS, GEMINI_REQUEST_BUDGET_MS, getGeminiHttpOptions, getGeminiRemainingBudgetMs } from './src/server/geminiRequestPolicy';
@@ -8857,6 +8857,16 @@ function getNextScheduledRun(dailySlots: string[]) {
 
 async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: string, requestedRetryArticleLink?: string) {
   const isOneOffTest = slotTrigger === 'test-render';
+  if (requestedRetryArticleLink) {
+    const requestedRetry = (schedulerState.retryQueue || []).find((entry) => entry.article.link === requestedRetryArticleLink);
+    const deferredUntil = requestedRetry ? getAutopilotRetryDeferredUntil(requestedRetry) : null;
+    if (deferredUntil) {
+      return { success: false, code: 'RETRY_COOLDOWN', deferredUntil, message: 'Ponowienie tego artykułu jest wstrzymane do ' + deferredUntil + '.' };
+    }
+    if (!requestedRetry || !isAutopilotRetryDue(requestedRetry)) {
+      return { success: false, code: 'RETRY_NOT_AVAILABLE', message: 'Wybrany short nie oczekuje już na ponowienie.' };
+    }
+  }
   if (schedulerState.lastRunStatus === 'running') {
     console.log('[Autopilot 4x/dobę] Cykl w toku — pomijam nakładające się wywołanie.');
     return { success: false, message: 'Cykl renderowania jest już w trakcie przetwarzania.' };
@@ -9459,6 +9469,18 @@ router.post('/autopilot/scheduler/retry-failed', async (req, res) => {
         entry.article.link === requestedLink
       )
     : getNextPendingAutopilotRetry(schedulerState.retryQueue || []);
+  if (pendingRetry) {
+    const deferredUntil = getAutopilotRetryDeferredUntil(pendingRetry);
+    if (deferredUntil) {
+      return res.status(409).json({
+        success: false,
+        code: 'RETRY_COOLDOWN',
+        error: 'Ten artykuł jest czasowo wstrzymany do ' + deferredUntil + '.',
+        deferredUntil,
+        articleLink: pendingRetry.article.link
+      });
+    }
+  }
   if (!pendingRetry) {
     return res.status(409).json({ success: false, error: requestedLink
       ? 'Wybrany short nie oczekuje już na ponowienie.'
