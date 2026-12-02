@@ -28,6 +28,8 @@ jobs:
         env:
           VITE_GOOGLE_CLIENT_ID: 969674652088-refncj62i12t7k54es18vq0vidhaq4tf.apps.googleusercontent.com
         run: npm run build
+      - name: Bankier full article text extraction tests
+        run: npm run test:bankier-article-text
       - name: Scene contract tests
         run: npm run test:scene-contract
       - name: Shorts storyboard QA tests
