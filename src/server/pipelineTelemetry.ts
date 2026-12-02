@@ -168,7 +168,7 @@ export async function recordPipelineRun(run: PipelineRunRecord): Promise<void> {
 
 export interface AutopilotPipelineRunRecord {
   runId: string;
-  jobId: string;
+  jobId?: string;
   title: string;
   articleUrl?: string;
   niche?: string;
@@ -184,7 +184,7 @@ export async function recordAutopilotPipelineRun(run: AutopilotPipelineRunRecord
     const supabase = getClient();
     if (!supabase) return;
     const { error } = await supabase.from('short_pipeline_runs').upsert({
-      id: run.runId, job_id: run.jobId, plan_id: run.runId, source: run.source || 'autopilot',
+      id: run.runId, job_id: run.jobId || null, plan_id: run.runId, source: run.source || 'autopilot',
       status: run.status, title: run.title, article_url: run.articleUrl || null, niche: run.niche || 'Finanse & Biznes',
       hook_text: run.hookText || '', cta_text: '', selected_hook_variant: run.hookText || '',
       facts: [], plan: run.plan, quality_gate: {}, architecture: []
