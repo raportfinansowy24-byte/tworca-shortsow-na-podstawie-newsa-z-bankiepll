@@ -102,6 +102,21 @@ export function isAutopilotRetryExhausted(
     entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES;
 }
 
+/** True when a source URL has a terminal failure recorded in the retry queue. */
+export function isAutopilotArticlePermanentlyBlocked(
+  articleUrl: string,
+  entries: AutopilotRetryEntry[]
+): boolean {
+  const key = String(articleUrl || '').trim();
+  if (!key) return false;
+  return entries.some((entry) =>
+    String(entry.article?.link || '').trim() === key &&
+    (Boolean(entry.terminalReason) || entry.status === 'exhausted' ||
+      !Number.isFinite(entry.failedAttempts) ||
+      entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES)
+  );
+}
+
 export function isAutopilotRetryPending(
   entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'terminalReason'>
 ): boolean {

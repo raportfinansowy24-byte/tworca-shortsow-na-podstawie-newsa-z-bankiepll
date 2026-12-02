@@ -7,6 +7,7 @@ import {
   isTransientAutopilotProviderError,
   MAX_AUTOPILOT_ARTICLE_FAILURES,
   isAutopilotRetryExhausted,
+  isAutopilotArticlePermanentlyBlocked,
   normalizeAutopilotRetryQueue,
   findLegacyFailedAutopilotArticleUrl,
   isCompatibleNarrationRetryCache,
@@ -202,6 +203,9 @@ const staleBlockedSource = {
 const normalizedBlockedSource = normalizeAutopilotRetryQueue([staleBlockedSource])[0];
 assert.equal(normalizedBlockedSource.status, 'exhausted', 'terminal source denials stay blocked after a state reload');
 assert.equal(getNextPendingAutopilotRetry([staleBlockedSource]), null, 'terminalReason blocks retry even if persisted status is stale');
+assert.equal(isAutopilotArticlePermanentlyBlocked(article.link, blockedSourceQueue), true, 'a source denied with HTTP 403 is excluded from future article selection');
+assert.equal(isAutopilotArticlePermanentlyBlocked('https://www.bankier.pl/wiadomosc/other', blockedSourceQueue), false, 'unrelated articles remain eligible');
+assert.equal(isAutopilotArticlePermanentlyBlocked('', blockedSourceQueue), false, 'missing URLs are not accidentally blocked');
 
 const transientProviderFailure = 'Dostawca zwrócił HTTP 503 podczas pobierania treści.';
 assert.equal(isTransientAutopilotProviderError(transientProviderFailure), true);
