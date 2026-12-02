@@ -183,13 +183,19 @@ export const AutonomousShortsDashboard: React.FC<AutonomousShortsDashboardProps>
                   <article key={entry.article.link} className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span className={entry.status === 'exhausted' || entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES ? 'font-semibold text-rose-300' : 'font-semibold text-amber-200'}>
-                        {entry.status === 'exhausted' || entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES
-                          ? 'Limit ponowień wyczerpany'
-                          : getActiveRetryCooldown(entry)
-                            ? 'Wstrzymano — cooldown dostawcy'
-                            : 'Oczekuje na ponowienie'}
+                        {entry.terminalReason === 'source_access_denied'
+                          ? 'Dostęp do artykułu zablokowany — bez dalszych prób'
+                          : entry.status === 'exhausted' || entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES
+                            ? 'Limit ponowień wyczerpany'
+                            : getActiveRetryCooldown(entry)
+                              ? 'Wstrzymano — cooldown dostawcy'
+                              : 'Oczekuje na ponowienie'}
                       </span>
-                      <span className="text-slate-500">Nieudane przebiegi: {entry.failedAttempts}/{MAX_AUTOPILOT_ARTICLE_FAILURES}</span>
+                      <span className="text-slate-500">
+                        {entry.failedAttempts > MAX_AUTOPILOT_ARTICLE_FAILURES
+                          ? `Nieudane przebiegi: ${entry.failedAttempts} (limit ${MAX_AUTOPILOT_ARTICLE_FAILURES}; licznik historyczny)`
+                          : `Nieudane przebiegi: ${entry.failedAttempts}/${MAX_AUTOPILOT_ARTICLE_FAILURES}`}
+                      </span>
                       <span className="text-slate-500">{formatDate(entry.lastFailedAt)}</span>
                     </div>
                     <p className="mt-1 text-sm font-semibold text-white">{entry.article.title}</p>
