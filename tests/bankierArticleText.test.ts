@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { extractBankierArticleText, fetchBankierArticleText } from '../src/server/bankierArticleText';
+import { extractBankierArticleText, fetchBankierArticleText, readResponseTextLimited } from '../src/server/bankierArticleText';
 
 const articleBody = [
   'Szef BlackRock przedstawił ocenę inwestycji w infrastrukturę sztucznej inteligencji.',
@@ -19,6 +19,11 @@ const jsonLd = extractBankierArticleText(
 assert.equal(jsonLd?.source, 'json-ld');
 assert.equal(jsonLd?.text, articleBody);
 assert.ok((jsonLd?.characterCount || 0) >= 400);
+assert.equal(
+  extractBankierArticleText('<html><article><p>&amp;lt;not markup&amp;gt; and &amp;amp; value</p></article></html>'),
+  null,
+  'a short encoded paragraph is not a full article'
+);
 
 const paragraphBreak = articleBody.indexOf(' ', 250);
 const articleHtml = extractBankierArticleText(
@@ -51,6 +56,22 @@ const fetched = await fetchBankierArticleText(
 );
 assert.equal(requestedUrl, 'https://www.bankier.pl/wiadomosc/test');
 assert.equal(fetched.text, articleBody);
+
+let streamCancelled = false;
+const oversizedStream = new Response(new ReadableStream<Uint8Array>({
+  start(controller) {
+    controller.enqueue(new TextEncoder().encode('12345'));
+  },
+  cancel() {
+    streamCancelled = true;
+  }
+}));
+await assert.rejects(() => readResponseTextLimited(oversizedStream, 4), /przekracza limit rozmiaru/);
+assert.equal(streamCancelled, true, 'oversized response stream must be cancelled immediately');
+await assert.rejects(
+  () => readResponseTextLimited(new Response('12345', { headers: { 'content-length': '5' } }), 4),
+  /przekracza limit rozmiaru/
+);
 
 await assert.rejects(
   () => fetchBankierArticleText('https://evil.example/wiadomosc/test', async () => new Response('')),
