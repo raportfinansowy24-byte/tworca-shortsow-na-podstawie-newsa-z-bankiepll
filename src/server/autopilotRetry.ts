@@ -95,21 +95,21 @@ export function findLegacyFailedAutopilotArticleUrl(
 }
 
 export function isAutopilotRetryExhausted(
-  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts'>
+  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'terminalReason'>
 ): boolean {
-  return entry.status === 'exhausted' ||
+  return entry.status === 'exhausted' || Boolean(entry.terminalReason) ||
     !Number.isFinite(entry.failedAttempts) ||
     entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES;
 }
 
 export function isAutopilotRetryPending(
-  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts'>
+  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'terminalReason'>
 ): boolean {
   return entry.status === 'pending' && !isAutopilotRetryExhausted(entry);
 }
 
 export function isAutopilotRetryDue(
-  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'deferredUntil'>,
+  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'deferredUntil' | 'terminalReason'>,
   now = Date.now()
 ): boolean {
   if (!isAutopilotRetryPending(entry)) return false;
@@ -151,7 +151,7 @@ export function normalizeAutopilotRetryQueue(
     return {
       ...entry,
       failedAttempts,
-      status: entry.status === 'exhausted' || failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES
+      status: entry.status === 'exhausted' || Boolean(entry.terminalReason) || failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES
         ? 'exhausted'
         : 'pending'
     };
