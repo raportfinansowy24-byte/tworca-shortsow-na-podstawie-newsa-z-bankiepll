@@ -54,6 +54,8 @@ jobs:
         run: npm run test:highlight-boards
       - name: Autopilot retry queue and bounded QA repair tests
         run: npm run test:autopilot-retry
+      - name: Durable Auto-Pilot preflight telemetry tests
+        run: npm run test:pipeline-telemetry
       - name: Telegram approval and revision tests
         run: npm run test:telegram-review
       - name: Telegram chat command tests
