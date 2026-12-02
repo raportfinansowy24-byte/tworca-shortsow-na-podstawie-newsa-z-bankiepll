@@ -7,7 +7,7 @@ import {
   withGeminiKeyRotation
 } from '../src/server/modelRouting';
 
-assert.equal(GEMINI_PRIMARY_MODEL, 'gemini-4-hydrogen');
+assert.equal(GEMINI_PRIMARY_MODEL, 'gemini-3.8-flash');
 
 const sevenKeyEnvironment = Object.fromEntries(
   Array.from({ length: 7 }, (_, index) => [`GEMINI_API_KEY_${index + 1}`, `key-${index + 1}`])
@@ -66,14 +66,14 @@ const failover = await withGeminiKeyRotation({
   operation: async (apiKey, keyName) => {
     calls.push(keyName);
     if (apiKey !== 'key-7') throw new Error('HTTP 429 RESOURCE_EXHAUSTED');
-    return 'Hydrogen response';
+    return 'Primary model response';
   }
 });
 assert.deepEqual(calls, [
   'GEMINI_API_KEY_1', 'GEMINI_API_KEY_2', 'GEMINI_API_KEY_3', 'GEMINI_API_KEY_4',
   'GEMINI_API_KEY_5', 'GEMINI_API_KEY_6', 'GEMINI_API_KEY_7'
 ]);
-assert.equal(failover.result, 'Hydrogen response');
+assert.equal(failover.result, 'Primary model response');
 assert.equal(failover.keyName, 'GEMINI_API_KEY_7');
 
 const fallbackKeys = [
@@ -109,7 +109,7 @@ await assert.rejects(() => withGeminiKeyRotation({
   operation: async () => 'unused'
 }), /Brak kluczy Gemini/);
 
-console.log('Gemini Hydrogen model routing tests passed');
+console.log('Gemini API key rotation tests passed');
 
 const {
   GEMINI_DEFAULT_FALLBACK_MODEL,
