@@ -8934,7 +8934,20 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
       if (!articles || articles.length === 0) {
         throw new Error('Brak artykułów z portalu Bankier.pl do przetworzenia.');
       }
-      const selection = await selectMostViralBankierArticle(articles);
+      // Never select an article already marked as permanently inaccessible (e.g. HTTP 403).
+      const permanentlyBlockedUrls = new Set(
+        (schedulerState.retryQueue || [])
+          .filter((entry) => entry.terminalReason === 'source_access_denied' || isAutopilotRetryExhausted(entry))
+          .map((entry) => String(entry.article?.link || '').trim())
+          .filter(Boolean)
+      );
+      const eligibleArticles = articles.filter((article: any) =>
+        !permanentlyBlockedUrls.has(String(article?.link || article?.url || '').trim())
+      );
+      if (eligibleArticles.length === 0) {
+        throw new Error('Brak dostępnych artykułów Bankier.pl: wszystkie znalezione źródła są już oznaczone jako niedostępne lub wyczerpane.');
+      }
+      const selection = await selectMostViralBankierArticle(eligibleArticles);
       candidate = selection.selectedArticle;
       viralityScore = selection.viralityScore;
       selectionSource = selection.selectionSource;
