@@ -19,7 +19,7 @@ export interface BankierArticleSourceFields {
 export function buildBankierSourceEvidenceText(article: BankierArticleSourceFields): string {
   return [article.title, article.description, article.summary, article.articleText]
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-    .join('\\n');
+    .join('\n');
 }
 
 const MIN_ARTICLE_TEXT_LENGTH = 400;
