@@ -1,4 +1,6 @@
-export const GEMINI_PRIMARY_MODEL = 'gemini-4-hydrogen';
+// The service authenticates with Google AI Studio API keys (Gemini Developer API),
+// not Gemini Enterprise Agent Platform credentials/project/location.
+export const GEMINI_PRIMARY_MODEL = 'gemini-3.8-flash';
 
 export const GEMINI_DEFAULT_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
@@ -100,7 +102,7 @@ export async function withGeminiKeyRotation<T>(params: {
     }
   }
 
-  const failure = new Error('Gemini 4 Hydrogen nie zadziałał na dostępnych kluczach: ' + failures.join(' | '));
+  const failure = new Error('Gemini nie zadziałał na dostępnych kluczach: ' + failures.join(' | '));
   (failure as Error & { cause?: unknown }).cause = lastError;
   throw failure;
 }
