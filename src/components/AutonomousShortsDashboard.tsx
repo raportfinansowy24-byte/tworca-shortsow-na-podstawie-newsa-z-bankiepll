@@ -24,6 +24,12 @@ function formatDate(value?: string | null): string {
   return Number.isNaN(date.getTime()) ? 'Nieznany czas' : date.toLocaleString('pl-PL');
 }
 
+function getActiveRetryCooldown(entry: { deferredUntil?: string }): string | null {
+  if (!entry.deferredUntil) return null;
+  const deferredAt = Date.parse(entry.deferredUntil);
+  return Number.isFinite(deferredAt) && deferredAt > Date.now() ? entry.deferredUntil : null;
+}
+
 function statusLabel(status?: string): string {
   switch (status) {
     case 'running':
@@ -46,7 +52,9 @@ export const AutonomousShortsDashboard: React.FC<AutonomousShortsDashboardProps>
   const history = state?.history || [];
   const retryQueue = state?.retryQueue || [];
   const pendingRetries = retryQueue.filter((entry) =>
-    entry.status === 'pending' && entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES
+    entry.status === 'pending' &&
+    entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES &&
+    !getActiveRetryCooldown(entry)
   );
   const slots = state?.dailySlots?.length ? state.dailySlots : ['06:00', '11:00', '16:00', '21:00'];
 
@@ -177,15 +185,20 @@ export const AutonomousShortsDashboard: React.FC<AutonomousShortsDashboardProps>
                       <span className={entry.status === 'exhausted' || entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES ? 'font-semibold text-rose-300' : 'font-semibold text-amber-200'}>
                         {entry.status === 'exhausted' || entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES
                           ? 'Limit ponowień wyczerpany'
-                          : 'Oczekuje na ponowienie'}
+                          : getActiveRetryCooldown(entry)
+                            ? 'Wstrzymano — cooldown dostawcy'
+                            : 'Oczekuje na ponowienie'}
                       </span>
                       <span className="text-slate-500">Nieudane przebiegi: {entry.failedAttempts}/{MAX_AUTOPILOT_ARTICLE_FAILURES}</span>
                       <span className="text-slate-500">{formatDate(entry.lastFailedAt)}</span>
                     </div>
                     <p className="mt-1 text-sm font-semibold text-white">{entry.article.title}</p>
                     <p className="mt-1 line-clamp-3 text-xs text-rose-300">{entry.lastError}</p>
+                    {getActiveRetryCooldown(entry) && (
+                      <p className="mt-2 text-xs text-amber-200">Ponowienie dostępne od: {formatDate(getActiveRetryCooldown(entry))}</p>
+                    )}
                     <div className="mt-3 flex flex-wrap gap-2">
-                      {entry.status === 'pending' && entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES ? (
+                      {entry.status === 'pending' && entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES && !getActiveRetryCooldown(entry) ? (
                         <button
                           type="button"
                           onClick={() => onRetryArticle(entry.article.link)}
