@@ -9142,7 +9142,7 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
     jobsStore.set(jobId, newJob);
     await flushJobsToDisk();
     queueShortJobSnapshot(newJob as ShortJobSnapshot, true);
-    void recordAutopilotPipelineRun({
+    await recordAutopilotPipelineRun({
       runId: pipelineRunId, jobId, title: candidate.title, articleUrl: candidate.link,
       niche: String(candidate.category || schedulerState.niche || 'Finanse & Biznes'),
       hookText: String(scriptData.scenes?.[0]?.voiceover_text || scriptData.scenes?.[0]?.caption || ''),
