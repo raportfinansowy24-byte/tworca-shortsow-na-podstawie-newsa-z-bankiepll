@@ -82,6 +82,63 @@ function warnError(operation: string, error: { message?: string; code?: string }
   console.warn(`[Pipeline telemetry] ${operation} failed (${error.code || 'api'}): ${error.message || 'unknown error'}`);
 }
 
+export type AutopilotPreflightStage =
+  | 'article_selection'
+  | 'storyboard_generation'
+  | 'storyboard_qa'
+  | 'job_creation'
+  | 'render_start';
+
+export interface AutopilotPreflightPlanInput {
+  stage: AutopilotPreflightStage;
+  slotTrigger: string;
+  articleTitle?: string;
+  articleUrl?: string;
+  selectionSource?: string;
+  error?: unknown;
+}
+
+/** Redact credentials and signed URLs before error text enters durable telemetry. */
+export function sanitizePipelineTelemetryMessage(value: unknown, limit = 1000): string {
+  return String(value ?? 'Unknown error')
+    .replace(/https?:\\/\\/[^\\s)]+/giu, '[url]')
+    .replace(/\\b(?:sb_secret_|sk-)[A-Za-z0-9_-]{8,}\\b/gu, '[redacted]')
+    .replace(/\\bBearer\\s+[A-Za-z0-9._~+/-]+=*/giu, 'Bearer [redacted]')
+    .replace(/[\\u0000-\\u001f\\u007f]/gu, ' ')
+    .slice(0, Math.max(1, Math.min(1200, Math.trunc(limit) || 1000)));
+}
+
+function safeAutopilotArticleUrl(value?: string): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    const hostname = url.hostname.toLowerCase();
+    if (url.protocol !== 'https:' || !(hostname === 'bankier.pl' || hostname.endsWith('.bankier.pl'))) return null;
+    return `${url.origin}${url.pathname}`.slice(0, 500);
+  } catch {
+    return null;
+  }
+}
+
+/** Compact, privacy-conscious checkpoint stored in short_pipeline_runs.plan before a render job exists. */
+export function buildAutopilotPreflightPlan(input: AutopilotPreflightPlanInput): Record<string, unknown> {
+  const clean = (value: string | undefined, max: number) => value
+    ? sanitizePipelineTelemetryMessage(value, max).trim() || null
+    : null;
+  return {
+    telemetryVersion: 1,
+    phase: 'preflight',
+    stage: input.stage,
+    slotTrigger: clean(input.slotTrigger, 80),
+    articleTitle: clean(input.articleTitle, 180),
+    articleUrl: safeAutopilotArticleUrl(input.articleUrl),
+    selectionSource: clean(input.selectionSource, 80),
+    error: input.error === undefined || input.error === null
+      ? null
+      : sanitizePipelineTelemetryMessage(input.error, 1000)
+  };
+}
+
 export function toPlanTelemetry(run: PipelineRunRecord): Record<string, unknown> {
   const gate: QualityGateResult = run.plan.qualityGate;
   return {
@@ -124,15 +181,19 @@ export interface AutopilotPipelineRunRecord {
 
 /** Persist non-Finance-v2 Auto-Pilot runs in the same durable pipeline history. */
 export async function recordAutopilotPipelineRun(run: AutopilotPipelineRunRecord): Promise<void> {
-  const supabase = getClient();
-  if (!supabase) return;
-  const { error } = await supabase.from('short_pipeline_runs').upsert({
-    id: run.runId, job_id: run.jobId, plan_id: run.runId, source: run.source || 'autopilot',
-    status: run.status, title: run.title, article_url: run.articleUrl || null, niche: run.niche || 'Finanse & Biznes',
-    hook_text: run.hookText || '', cta_text: '', selected_hook_variant: run.hookText || '',
-    facts: [], plan: run.plan, quality_gate: {}, architecture: []
-  }, { onConflict: 'id' });
-  warnError('recordAutopilotPipelineRun', error);
+  try {
+    const supabase = getClient();
+    if (!supabase) return;
+    const { error } = await supabase.from('short_pipeline_runs').upsert({
+      id: run.runId, job_id: run.jobId, plan_id: run.runId, source: run.source || 'autopilot',
+      status: run.status, title: run.title, article_url: run.articleUrl || null, niche: run.niche || 'Finanse & Biznes',
+      hook_text: run.hookText || '', cta_text: '', selected_hook_variant: run.hookText || '',
+      facts: [], plan: run.plan, quality_gate: {}, architecture: []
+    }, { onConflict: 'id' });
+    warnError('recordAutopilotPipelineRun', error);
+  } catch (error) {
+    console.warn('[Pipeline telemetry] recordAutopilotPipelineRun threw:', sanitizePipelineTelemetryMessage(error instanceof Error ? error.message : error, 300));
+  }
 }
 
 export async function recordHookVariants(runId: string, variants: HookVariantRecord[]): Promise<void> {
@@ -262,17 +323,21 @@ export async function recordQaRepairTelemetry(event: QaRepairTelemetryRecord): P
 }
 
 export async function recordPipelineEvent(event: PipelineEventRecord): Promise<void> {
-  const supabase = getClient();
-  if (!supabase) return;
-  const { error } = await supabase.from('short_pipeline_events').insert({
-    run_id: event.runId,
-    job_id: event.jobId || null,
-    event_type: event.eventType,
-    scene_index: typeof event.sceneIndex === 'number' ? event.sceneIndex : null,
-    payload: event.payload || {},
-    occurred_at: new Date().toISOString()
-  });
-  warnError('recordPipelineEvent', error);
+  try {
+    const supabase = getClient();
+    if (!supabase) return;
+    const { error } = await supabase.from('short_pipeline_events').insert({
+      run_id: event.runId,
+      job_id: event.jobId || null,
+      event_type: event.eventType,
+      scene_index: typeof event.sceneIndex === 'number' ? event.sceneIndex : null,
+      payload: event.payload || {},
+      occurred_at: new Date().toISOString()
+    });
+    warnError('recordPipelineEvent', error);
+  } catch (error) {
+    console.warn('[Pipeline telemetry] recordPipelineEvent threw:', sanitizePipelineTelemetryMessage(error instanceof Error ? error.message : error, 300));
+  }
 }
 
 export async function recordRetentionMetric(metric: RetentionMetricRecord): Promise<void> {
