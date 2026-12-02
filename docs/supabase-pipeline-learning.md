@@ -44,3 +44,11 @@ Historical aggregates are available through `GET /api/pipeline/learning-signals?
 The selected platform defaults to `youtube-shorts` on the Auto-Pilot route. Import platform metrics with the exact same platform ID and niche/category used when rendering; otherwise the learning query intentionally returns no signals. CTA narration uses the short spoken phrase, while the destination URL is stored in job metadata/publication description and the ending caption shows the site domain.
 
 If Supabase is unavailable, rendering continues and telemetry is best-effort only. The renderer never silently downgrades ElevenLabs or media quality because telemetry is unavailable.
+
+## Auto-Pilot preflight telemetry
+
+Non-Finance-v2 Auto-Pilot runs are recorded in `short_pipeline_runs` before article selection and before any expensive storyboard, stock-asset or QA work. The same `id` is reused when the actual render job is created, at which point `job_id` is replaced with the real job ID.
+
+For failures before job creation, the run remains visible with `status = failed`, `job_id = null`, and `quality_gate` carrying the failing `stage` and a redacted error message. The `plan` object records the preflight phase and stage (`article_selection`, `storyboard_generation`, `storyboard_qa`, `job_creation`, or `render_start`). A `render_failed` event carries `preflight = true` so this can be distinguished from an FFmpeg/render-stage failure. Public Bankier article URLs are stored without query strings or fragments; media URLs and credentials are redacted from error text.
+
+Telemetry writes are best-effort: a Supabase telemetry error is logged safely and must not stop or change the render path.
