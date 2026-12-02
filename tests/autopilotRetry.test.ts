@@ -195,6 +195,13 @@ assert.equal(blockedSourceQueue[0].failedAttempts, 1, 'the actual failed run rem
 assert.equal(blockedSourceQueue[0].status, 'exhausted', 'a permanent source denial is terminal after one failed fetch');
 assert.equal(blockedSourceQueue[0].terminalReason, 'source_access_denied');
 assert.equal(getNextPendingAutopilotRetry(blockedSourceQueue), null, 'a forbidden article is not retried automatically');
+const staleBlockedSource = {
+  ...blockedSourceQueue[0],
+  status: 'pending' as const
+};
+const normalizedBlockedSource = normalizeAutopilotRetryQueue([staleBlockedSource])[0];
+assert.equal(normalizedBlockedSource.status, 'exhausted', 'terminal source denials stay blocked after a state reload');
+assert.equal(getNextPendingAutopilotRetry([staleBlockedSource]), null, 'terminalReason blocks retry even if persisted status is stale');
 
 const transientProviderFailure = 'Dostawca zwrócił HTTP 503 podczas pobierania treści.';
 assert.equal(isTransientAutopilotProviderError(transientProviderFailure), true);
