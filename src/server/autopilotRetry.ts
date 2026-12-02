@@ -265,8 +265,10 @@ export async function repairUntilPass<T, R extends { status: string }>(options: 
       previousError = undefined;
     } catch (error) {
       previousError = error instanceof Error ? error.message : String(error);
+      const repeatedFailure = errors.includes(previousError);
       if (errors.length >= 50) errors.shift();
       errors.push(previousError.slice(0, 1200));
+      if (repeatedFailure) break;
     }
 
     if (report.status !== 'pass') {
