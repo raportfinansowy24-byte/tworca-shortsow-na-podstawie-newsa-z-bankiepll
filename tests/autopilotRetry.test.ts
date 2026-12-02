@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   getNextPendingAutopilotRetry,
+  findDueAutopilotRetry,
   isAutopilotRetryDue,
   isTransientAutopilotProviderError,
   MAX_AUTOPILOT_ARTICLE_FAILURES,
@@ -175,6 +176,9 @@ assert.equal(deferredQueue[0].failedAttempts, 1, 'provider outage must not consu
 assert.equal(deferredQueue[0].status, 'pending');
 assert.equal(isAutopilotRetryDue(deferredQueue[0], Date.parse('2026-12-02T13:00:00.000Z')), false);
 assert.equal(isAutopilotRetryDue(deferredQueue[0], Date.parse('2026-12-02T18:00:00.000Z')), true);
+assert.equal(findDueAutopilotRetry(deferredQueue, article.link, Date.parse('2026-12-02T13:00:00.000Z')), null, 'manual retry lookup rejects an article before provider cooldown expires');
+assert.equal(findDueAutopilotRetry(deferredQueue, article.link, Date.parse('2026-12-02T18:00:00.000Z'))?.article.link, article.link, 'manual retry lookup accepts the article after cooldown');
+assert.equal(findDueAutopilotRetry(deferredQueue, 'https://www.bankier.pl/wiadomosc/other', Date.parse('2026-12-02T18:00:00.000Z')), null, 'manual retry lookup never selects a different article');
 
 for (let attempt = 2; attempt <= MAX_AUTOPILOT_ARTICLE_FAILURES; attempt += 1) {
   queue = recordAutopilotFailure(
