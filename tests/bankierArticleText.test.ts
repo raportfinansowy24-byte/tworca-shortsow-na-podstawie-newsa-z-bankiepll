@@ -20,9 +20,10 @@ assert.equal(jsonLd?.source, 'json-ld');
 assert.equal(jsonLd?.text, articleBody);
 assert.ok((jsonLd?.characterCount || 0) >= 400);
 
+const paragraphBreak = articleBody.indexOf(' ', 250);
 const articleHtml = extractBankierArticleText(
   '<html><body><article><h1>BlackRock</h1>' +
-  '<p>' + articleBody.slice(0, 250) + '</p><p>' + articleBody.slice(250) + '</p>' +
+  '<p>' + articleBody.slice(0, paragraphBreak) + '</p><p>' + articleBody.slice(paragraphBreak + 1) + '</p>' +
   '</article></body></html>'
 );
 assert.equal(articleHtml?.source, 'article-html');
