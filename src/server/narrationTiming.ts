@@ -262,6 +262,7 @@ export async function fitNarrationBeforeTts(input: {
   speed: number;
   targetDurationSeconds: number;
   maxTotalDurationSeconds: number;
+  minimumAcceptableDurationSeconds?: number;
   minimumSecondsPerSpeechUnit?: number;
   narrationPaddingSeconds?: number;
   maxRevisionAttempts?: number;
@@ -276,6 +277,7 @@ export async function fitNarrationBeforeTts(input: {
     maxTotalDurationSeconds,
     narrationPaddingSeconds = 0.12
   } = input;
+  const minimumAcceptableDurationSeconds = input.minimumAcceptableDurationSeconds ?? targetDurationSeconds;
   const minimumSecondsPerSpeechUnit = input.minimumSecondsPerSpeechUnit ?? secondsPerSpeechUnit;
   if (!Array.isArray(sceneTexts) || sceneTexts.length === 0 || sceneTexts.some((text) => typeof text !== 'string' || !text.trim())) {
     throw new Error('Każda scena musi zawierać tekst lektora przed estymacją TTS.');
@@ -285,6 +287,8 @@ export async function fitNarrationBeforeTts(input: {
     throw new Error('Budżety scen i teksty narracji muszą zawierać tyle samo poprawnych elementów.');
   }
   if (!Number.isFinite(targetDurationSeconds) || targetDurationSeconds <= 0 ||
+      !Number.isFinite(minimumAcceptableDurationSeconds) || minimumAcceptableDurationSeconds <= 0 ||
+      minimumAcceptableDurationSeconds > targetDurationSeconds ||
       !Number.isFinite(maxTotalDurationSeconds) || maxTotalDurationSeconds < targetDurationSeconds ||
       !Number.isFinite(minimumSecondsPerSpeechUnit) || minimumSecondsPerSpeechUnit <= 0 ||
       !Number.isFinite(narrationPaddingSeconds) || narrationPaddingSeconds < 0) {
@@ -407,9 +411,9 @@ export async function fitNarrationBeforeTts(input: {
       `Maksymalny czas to ${maxTotalDurationSeconds.toFixed(0)} s. TTS nie został uruchomiony; skróć tekst i spróbuj ponownie.`
     );
   }
-  if (estimate.minimumEstimatedDurationSeconds < targetDurationSeconds - 0.001) {
+  if (estimate.minimumEstimatedDurationSeconds < minimumAcceptableDurationSeconds - 0.001) {
     throw new Error(
-      `Ostrożna estymacja czasu Shorta wynosi ${estimate.minimumEstimatedDurationSeconds.toFixed(2)} s; minimum to ${targetDurationSeconds.toFixed(0)} s. ` +
+      `Ostrożna estymacja czasu Shorta wynosi ${estimate.minimumEstimatedDurationSeconds.toFixed(2)} s; bezwzględne minimum to ${minimumAcceptableDurationSeconds.toFixed(0)} s. ` +
       `Po ${revisionAttempts} próbach nie udało się rozbudować narracji na podstawie źródła. TTS nie został uruchomiony.`
     );
   }
