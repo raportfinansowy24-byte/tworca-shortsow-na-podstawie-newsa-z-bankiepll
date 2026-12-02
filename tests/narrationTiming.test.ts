@@ -133,6 +133,7 @@ const acceptedNearMinimumNarration = await fitNarrationBeforeTts({
   minimumAcceptableDurationSeconds: MIN_SHORT_DURATION_SECONDS,
   maxTotalDurationSeconds: MAX_SHORT_DURATION_SECONDS,
   maxRevisionAttempts: 1,
+  narrationPaddingSeconds: 0,
   revise: async ({ direction }) => {
     nearMinimumRevisionDirection = direction;
     return null;
