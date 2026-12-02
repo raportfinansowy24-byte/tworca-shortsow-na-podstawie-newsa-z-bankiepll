@@ -9010,7 +9010,7 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
       maxAttempts: MAX_STORYBOARD_QA_REPAIR_ATTEMPTS,
       revise: async (currentReport, attempt, previousError) => {
         console.warn('[Shorts Editor QA] Poprawka storyboardu nr ' + attempt + '/' + MAX_STORYBOARD_QA_REPAIR_ATTEMPTS + '. Problemy: ' + currentReport.findings.map((finding) => finding.message).join(' | '));
-        return generateSmartOrGeminiViralScript({
+        const revisedScript = await generateSmartOrGeminiViralScript({
           ...scriptRequest,
           revisionInstruction: buildShortsEditorQaRevisionInstruction(
             currentReport,
@@ -9019,6 +9019,12 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
             previousError
           )
         });
+        // The model can omit or misattach evidence on a revision. Rebuild only
+        // source-verifiable excerpts before every QA pass; never weaken fact QA.
+        return {
+          ...revisedScript,
+          scenes: fillMissingSourceEvidence(revisedScript.scenes, qaOptions.sourceText)
+        };
       },
       evaluate: (revisedScript) => evaluateShortStoryboard(revisedScript.scenes, qaOptions),
       onAttempt: (attempt, currentReport, previousError) => {

@@ -142,7 +142,13 @@ export function fillMissingSourceEvidence<T extends Record<string, unknown>>(
   return scenes.map((scene, index) => {
     if (index === scenes.length - 1) return scene;
     const currentEvidence = String(scene.sourceEvidence || '').trim();
-    if (currentEvidence && buildSourceEvidenceVisual(sourceText, currentEvidence)) return scene;
+    if (currentEvidence && buildSourceEvidenceVisual(sourceText, currentEvidence)) {
+      const currentEvidenceReport = evaluateSourceEvidence(
+        [{ ...scene, sourceEvidence: currentEvidence }],
+        { sourceText, ctaSceneIndex: -1, requireEvidence: true }
+      );
+      if (currentEvidenceReport.status === 'pass') return scene;
+    }
     const narration = String(
       scene.voiceover_text || scene.voiceoverText || scene.voiceover || scene.narration || scene.subtitles || scene.caption || ''
     ).trim();

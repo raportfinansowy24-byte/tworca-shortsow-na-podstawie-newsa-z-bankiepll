@@ -53,6 +53,22 @@ async function run() {
   ], sourceText);
   assert.equal(invalidEvidenceScenes[0].sourceEvidence, sourceEvidence, 'invalid model evidence is replaced with a real source excerpt');
 
+  const multiTopicSource = 'Orlen opublikował wyniki finansowe. Dino zatrudniło 100 nowych pracowników.';
+  const mismatchedButLiteralEvidence = fillMissingSourceEvidence([
+    {
+      voiceover_text: 'Dino zatrudniło 100 nowych pracowników.',
+      subtitles: 'Dino zatrudniło 100 nowych pracowników.',
+      searchKeyword: 'Dino employees hiring',
+      sourceEvidence: 'Orlen opublikował wyniki finansowe.'
+    },
+    { voiceover_text: 'Sprawdź pełny kontekst.' }
+  ], multiTopicSource);
+  assert.equal(
+    mismatchedButLiteralEvidence[0].sourceEvidence,
+    'Dino zatrudniło 100 nowych pracowników.',
+    'literal evidence from another topic must be replaced with a source excerpt that supports this scene'
+  );
+
   const mixedScenes = [
     ...Array.from({ length: 7 }, (_, index) => ({ source: 'pexels', pexelsId: index + 1 })),
     { ...visual, source: 'data_visual' }
