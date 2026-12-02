@@ -129,7 +129,7 @@ export function getAutopilotRetryDeferredUntil(
 }
 
 export function isPermanentAutopilotSourceError(error: string): boolean {
-  return /Bankier\\.pl zwrócił HTTP\\s*403 podczas pobierania pełnej treści artykułu/iu.test(String(error || ''));
+  return /Bankier\.pl zwrócił HTTP\s*403 podczas pobierania pełnej treści artykułu/iu.test(String(error || ''));
 }
 
 export function isTransientAutopilotProviderError(error: string): boolean {
