@@ -9452,13 +9452,21 @@ router.post('/autopilot/scheduler/run-now', async (req, res) => {
 router.post('/autopilot/scheduler/retry-failed', async (req, res) => {
   await recoverLegacyFailedAutopilotArticle();
   const requestedLink = typeof req.body?.articleLink === 'string' ? req.body.articleLink.trim() : '';
+  const retryQueue = schedulerState.retryQueue || [];
+  const requestedEntry = requestedLink
+    ? retryQueue.find((entry) => entry.article.link === requestedLink)
+    : null;
+  if (requestedEntry && !isAutopilotRetryDue(requestedEntry)) {
+    return res.status(409).json({
+      success: false,
+      code: 'AUTOPILOT_RETRY_COOLDOWN',
+      error: 'Ten artykuł jest czasowo wstrzymany z powodu błędu dostawcy. Ponowienie będzie dostępne po zakończeniu cooldownu.',
+      deferredUntil: requestedEntry.deferredUntil || null
+    });
+  }
   const pendingRetry = requestedLink
-    ? (schedulerState.retryQueue || []).find((entry) =>
-        entry.status === 'pending' &&
-        entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES &&
-        entry.article.link === requestedLink
-      )
-    : getNextPendingAutopilotRetry(schedulerState.retryQueue || []);
+    ? findDueAutopilotRetry(retryQueue, requestedLink)
+    : getNextPendingAutopilotRetry(retryQueue);
   if (!pendingRetry) {
     return res.status(409).json({ success: false, error: requestedLink
       ? 'Wybrany short nie oczekuje już na ponowienie.'
