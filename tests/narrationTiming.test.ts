@@ -13,7 +13,7 @@ import {
   parseNarrationCalibrationStore,
   recordNarrationCalibrationSamples
 } from '../src/server/narrationTiming';
-import { MAX_SHORT_DURATION_SECONDS, TARGET_SHORT_DURATION_SECONDS } from '../src/server/sceneContract';
+import { MAX_SHORT_DURATION_SECONDS, MIN_SHORT_DURATION_SECONDS, TARGET_SHORT_DURATION_SECONDS } from '../src/server/sceneContract';
 
 assert.equal(countNarrationSpeechUnits(''), 0);
 assert.equal(ELEVENLABS_MAX_SINGLE_REQUEST_CHARACTERS, 4500);
@@ -69,6 +69,7 @@ const noEdit = await fitNarrationBeforeTts({
   secondsPerSpeechUnit: 0.4,
   speed: 1,
   targetDurationSeconds: TARGET_SHORT_DURATION_SECONDS,
+  minimumAcceptableDurationSeconds: MIN_SHORT_DURATION_SECONDS,
   maxTotalDurationSeconds: MAX_SHORT_DURATION_SECONDS,
   revise: async () => { throw new Error('nie powinno wywołać redakcji'); }
 });
@@ -97,6 +98,7 @@ const expandedNarration = await fitNarrationBeforeTts({
   secondsPerSpeechUnit: 0.4,
   speed: 1,
   targetDurationSeconds: TARGET_SHORT_DURATION_SECONDS,
+  minimumAcceptableDurationSeconds: MIN_SHORT_DURATION_SECONDS,
   maxTotalDurationSeconds: MAX_SHORT_DURATION_SECONDS,
   maxRevisionAttempts: 1,
   revise: async ({ sceneTexts, direction }) => {
@@ -113,12 +115,44 @@ assert.ok(expandedNarration.minimumEstimatedDurationSeconds >= TARGET_SHORT_DURA
 assert.ok(expandedNarration.totalEstimatedDurationSeconds <= MAX_SHORT_DURATION_SECONDS, 'expanded narration stays below the 28-second hard cap using the conservative estimate');
 assert.equal(expandedNarration.sceneTexts[7], tooShortTexts[7], 'expansion never changes the final CTA');
 
+// The 18s target is editorial: a valid 17–18s narration must survive when
+// source-grounded expansion cannot add more factual material.
+const nearMinimumTexts = [
+  ...Array.from({ length: 6 }, () => Array.from({ length: 24 }, () => 'fakt').join(' ')),
+  Array.from({ length: 29 }, () => 'fakt').join(' '),
+  shortTexts[7]
+];
+let nearMinimumRevisionDirection = '';
+const acceptedNearMinimumNarration = await fitNarrationBeforeTts({
+  sceneTexts: nearMinimumTexts,
+  baseSceneDurations: base,
+  secondsPerSpeechUnit: 0.1,
+  minimumSecondsPerSpeechUnit: 0.1,
+  speed: 1,
+  targetDurationSeconds: TARGET_SHORT_DURATION_SECONDS,
+  minimumAcceptableDurationSeconds: MIN_SHORT_DURATION_SECONDS,
+  maxTotalDurationSeconds: MAX_SHORT_DURATION_SECONDS,
+  maxRevisionAttempts: 1,
+  revise: async ({ direction }) => {
+    nearMinimumRevisionDirection = direction;
+    return null;
+  }
+});
+assert.equal(nearMinimumRevisionDirection, 'expand', '17–18s narration still attempts to reach the editorial target');
+assert.ok(
+  acceptedNearMinimumNarration.minimumEstimatedDurationSeconds >= MIN_SHORT_DURATION_SECONDS &&
+  acceptedNearMinimumNarration.minimumEstimatedDurationSeconds < TARGET_SHORT_DURATION_SECONDS,
+  'a narration between the absolute 17s minimum and 18s editorial target is accepted when expansion is unavailable'
+);
+assert.equal(acceptedNearMinimumNarration.reachedTargetDuration, false, 'accepted 17–18s narration is not reported as having reached the 18s target');
+
 await assert.rejects(() => fitNarrationBeforeTts({
   sceneTexts: tooShortTexts,
   baseSceneDurations: base,
   secondsPerSpeechUnit: 0.4,
   speed: 1,
   targetDurationSeconds: TARGET_SHORT_DURATION_SECONDS,
+  minimumAcceptableDurationSeconds: MIN_SHORT_DURATION_SECONDS,
   maxTotalDurationSeconds: MAX_SHORT_DURATION_SECONDS,
   maxRevisionAttempts: 1,
   revise: async () => null
@@ -130,6 +164,7 @@ await assert.rejects(() => fitNarrationBeforeTts({
   secondsPerSpeechUnit: 0.6,
   speed: 1,
   targetDurationSeconds: TARGET_SHORT_DURATION_SECONDS,
+  minimumAcceptableDurationSeconds: MIN_SHORT_DURATION_SECONDS,
   maxTotalDurationSeconds: MAX_SHORT_DURATION_SECONDS,
   revise: async () => {
     revisionAttemptsForHardFail++;
