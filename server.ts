@@ -8835,7 +8835,7 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
   let selectedCandidate: any = null;
   let selectedJobId: string | undefined;
   let selectedRetryEntry: AutopilotRetryEntry | null = null;
-  const pipelineRunId = \`run_autopilot_\${Date.now()}_\${Math.random().toString(36).slice(2, 7)}\`;
+  const pipelineRunId = `run_autopilot_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   let pipelineStage: AutopilotPreflightStage = 'article_selection';
   let pipelineSelectionSource = '';
 
@@ -8862,7 +8862,7 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
 
   try {
     await persistAutopilotPreflight('queued');
-    console.log(\`[Autopilot 4x/dobę] Uruchamianie autonomicznego startu (Slot: \${slotTrigger})...\`);
+    console.log(`[Autopilot 4x/dobę] Uruchamianie autonomicznego startu (Slot: ${slotTrigger})...`);
 
     // 1. Retry queue ma priorytet nad nowymi newsami, aby nie gubić nieudanych shortów.
     selectedRetryEntry = slotTrigger === 'test-render'
@@ -9194,6 +9194,12 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
         if (finishedJob?.status === 'completed') {
           runRecord.status = 'completed';
           void updatePipelineRunStatus(pipelineRunId, 'completed', jobId);
+          void recordPipelineEvent({
+            runId: pipelineRunId,
+            jobId,
+            eventType: 'render_completed',
+            payload: { durationSeconds: finishedJob.duration ?? null, outputFilename: finishedJob.outputFilename || null }
+          });
           runRecord.videoUrl = finishedJob.outputUrl;
           runRecord.outputFilename = finishedJob.outputFilename;
           runRecord.duration = finishedJob.duration;
