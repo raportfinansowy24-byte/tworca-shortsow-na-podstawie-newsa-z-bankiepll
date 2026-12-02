@@ -9056,21 +9056,33 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
       maxAttempts: MAX_STORYBOARD_QA_REPAIR_ATTEMPTS,
       revise: async (currentReport, attempt, previousError) => {
         console.warn('[Shorts Editor QA] Poprawka storyboardu nr ' + attempt + '/' + MAX_STORYBOARD_QA_REPAIR_ATTEMPTS + '. Problemy: ' + currentReport.findings.map((finding) => finding.message).join(' | '));
-        const revisedScript = await generateSmartOrGeminiViralScript({
-          ...scriptRequest,
-          revisionInstruction: buildShortsEditorQaRevisionInstruction(
-            currentReport,
-            attempt,
-            MAX_STORYBOARD_QA_REPAIR_ATTEMPTS,
-            previousError
-          )
-        });
-        // The model can omit or misattach evidence on a revision. Rebuild only
-        // source-verifiable excerpts before every QA pass; never weaken fact QA.
-        return {
-          ...revisedScript,
-          scenes: fillMissingSourceEvidence(revisedScript.scenes, qaOptions.sourceText)
-        };
+        try {
+          const revisedScript = await generateSmartOrGeminiViralScript({
+            ...scriptRequest,
+            revisionInstruction: buildShortsEditorQaRevisionInstruction(
+              currentReport,
+              attempt,
+              MAX_STORYBOARD_QA_REPAIR_ATTEMPTS,
+              previousError
+            )
+          });
+          // The model can omit or misattach evidence on a revision. Rebuild only
+          // source-verifiable excerpts before every QA pass; never weaken fact QA.
+          return {
+            ...revisedScript,
+            scenes: fillMissingSourceEvidence(revisedScript.scenes, qaOptions.sourceText)
+          };
+        } catch (revisionError) {
+          // A malformed/unavailable model response must not erase a usable storyboard.
+          // Try a deterministic evidence-only repair from the exact article corpus.
+          const locallyRepairedScenes = fillMissingSourceEvidence(scriptData.scenes, qaOptions.sourceText);
+          const recoveredEvidenceCount = locallyRepairedScenes.filter((scene, index) =>
+            String(scene.sourceEvidence || '') !== String(scriptData.scenes[index]?.sourceEvidence || '')
+          ).length;
+          if (recoveredEvidenceCount === 0) throw revisionError;
+          console.warn('[Shorts Editor QA] Model nie zwrócił poprawnego scenariusza; zastosowano lokalne uzupełnienie ' + recoveredEvidenceCount + ' cytatów ze źródła, bez zmiany narracji.');
+          return { ...scriptData, scenes: locallyRepairedScenes };
+        }
       },
       evaluate: (revisedScript) => evaluateShortStoryboard(revisedScript.scenes, qaOptions),
       onAttempt: (attempt, currentReport, previousError) => {
