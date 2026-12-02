@@ -27,6 +27,7 @@ export interface AutopilotRetryEntry {
   lastFailedJobId?: string;
   retryPayloadJobId?: string;
   deferredUntil?: string;
+  terminalReason?: 'source_access_denied';
 }
 
 export function recordAutopilotFailure(
@@ -35,7 +36,7 @@ export function recordAutopilotFailure(
   error: string,
   jobId?: string,
   now = new Date().toISOString(),
-  options: { countFailure?: boolean; deferMs?: number } = {}
+  options: { countFailure?: boolean; deferMs?: number; terminalReason?: 'source_access_denied' } = {}
 ): AutopilotRetryEntry[] {
   const key = String(article.link || article.title || '').trim();
   if (!key) return entries;
@@ -51,13 +52,14 @@ export function recordAutopilotFailure(
   const next: AutopilotRetryEntry = {
     article: { ...article },
     failedAttempts,
-    status: failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES ? 'exhausted' : 'pending',
+    status: options.terminalReason || previous?.terminalReason || failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES ? 'exhausted' : 'pending',
     lastError: String(error || 'Nieznany błąd').slice(0, 3000),
     firstFailedAt: previous?.firstFailedAt || now,
     lastFailedAt: now,
     ...(jobId ? { lastFailedJobId: jobId, retryPayloadJobId: jobId } : previous?.lastFailedJobId ? { lastFailedJobId: previous.lastFailedJobId } : {}),
     ...(!jobId && previous?.retryPayloadJobId ? { retryPayloadJobId: previous.retryPayloadJobId } : {}),
-    ...(deferredUntil ? { deferredUntil } : previous?.deferredUntil ? { deferredUntil: previous.deferredUntil } : {})
+    ...(deferredUntil ? { deferredUntil } : previous?.deferredUntil ? { deferredUntil: previous.deferredUntil } : {}),
+    ...((options.terminalReason || previous?.terminalReason) ? { terminalReason: options.terminalReason || previous?.terminalReason } : {})
   };
 
   return [next, ...entries.filter((entry) =>
@@ -126,8 +128,13 @@ export function getAutopilotRetryDeferredUntil(
   return Number.isFinite(deferredAt) && deferredAt > now ? entry.deferredUntil : null;
 }
 
+export function isPermanentAutopilotSourceError(error: string): boolean {
+  return /Bankier\\.pl zwrócił HTTP\\s*403 podczas pobierania pełnej treści artykułu/iu.test(String(error || ''));
+}
+
 export function isTransientAutopilotProviderError(error: string): boolean {
-  return /HTTP\s*(?:403|408|425|429|5\d\d)|timeout|timed?\s*out|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|network error|generator AI nie zwrócił poprawnego scenariusza|provider.*(?:unavailable|overload|rate.?limit)/iu.test(String(error || ''));
+  // HTTP 403 is an access/permission denial, not a transient provider outage.
+  return /HTTP\\s*(?:408|425|429|5\\d\\d)|timeout|timed?\\s*out|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|network error|generator AI nie zwrócił poprawnego scenariusza|provider.*(?:unavailable|overload|rate.?limit)/iu.test(String(error || ''));
 }
 
 /**
