@@ -124,22 +124,35 @@ export async function fetchBankierArticleText(
     throw new Error('Pobieranie pełnej treści jest dozwolone wyłącznie z HTTPS Bankier.pl.');
   }
 
-  const response = await fetchImpl(parsedUrl.toString(), {
-    method: 'GET',
-    redirect: 'follow',
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-      'Accept': 'text/html,application/xhtml+xml'
-    },
-    signal: AbortSignal.timeout(10_000)
-  });
+  let requestUrl = parsedUrl;
+  let response: Response | null = null;
+  for (let redirectCount = 0; redirectCount <= 3; redirectCount += 1) {
+    response = await fetchImpl(requestUrl.toString(), {
+      method: 'GET',
+      redirect: 'manual',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml'
+      },
+      signal: AbortSignal.timeout(10_000)
+    });
+    if (![301, 302, 303, 307, 308].includes(response.status)) break;
+    const location = response.headers.get('location');
+    if (!location) throw new Error('Bankier.pl zwrócił przekierowanie bez adresu docelowego.');
+    const nextUrl = new URL(location, requestUrl);
+    if (nextUrl.protocol !== 'https:' || !isBankierHost(nextUrl.hostname)) {
+      throw new Error('Bankier.pl próbował przekierować poza dozwoloną domenę; żądanie zablokowano.');
+    }
+    if (redirectCount === 3) throw new Error('Przekroczono limit przekierowań artykułu Bankier.pl.');
+    requestUrl = nextUrl;
+  }
+  if (!response) throw new Error('Nie udało się pobrać artykułu Bankier.pl.');
   if (!response.ok) {
     throw new Error('Bankier.pl zwrócił HTTP ' + response.status + ' podczas pobierania pełnej treści artykułu.');
   }
-
-  const finalUrl = new URL(response.url || parsedUrl.toString());
+  const finalUrl = new URL(response.url || requestUrl.toString());
   if (finalUrl.protocol !== 'https:' || !isBankierHost(finalUrl.hostname)) {
-    throw new Error('Bankier.pl przekierował poza dozwoloną domenę; pobieranie przerwane.');
+    throw new Error('Adres końcowy artykułu jest poza dozwoloną domeną Bankier.pl; pobieranie przerwane.');
   }
 
   const html = await response.text();
