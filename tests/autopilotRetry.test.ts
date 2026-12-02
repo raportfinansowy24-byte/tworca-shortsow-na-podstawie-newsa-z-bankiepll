@@ -218,7 +218,7 @@ assert.equal(isAutopilotRetryDue(deferredQueue[0], Date.parse('2026-12-02T13:00:
 assert.equal(isAutopilotRetryDue(deferredQueue[0], Date.parse('2026-12-02T18:00:00.000Z')), true);
 assert.equal(getAutopilotRetryDeferredUntil(deferredQueue[0], Date.parse('2026-12-02T13:00:00.000Z')), '2026-12-02T18:00:00.000Z', 'cooldown exposes its exact resume deadline');
 assert.equal(getAutopilotRetryDeferredUntil(deferredQueue[0], Date.parse('2026-12-02T18:00:00.000Z')), null, 'expired cooldown no longer blocks manual retry');
-assert.equal(getNextPendingAutopilotRetry(deferredQueue), null, 'bulk retry selector skips entries inside provider cooldown');
+assert.equal(getNextPendingAutopilotRetry(deferredQueue, Date.parse('2026-12-02T13:00:00.000Z')), null, 'bulk retry selector skips entries inside provider cooldown');
 
 for (let attempt = 2; attempt <= MAX_AUTOPILOT_ARTICLE_FAILURES; attempt += 1) {
   queue = recordAutopilotFailure(
