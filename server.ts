@@ -88,7 +88,7 @@ import { buildStockClipSamplingFilter, isTrustedStockVideoDownloadUrl, stockClip
 import { cleanStockSearchQuery, scoreStockCandidateSoftAvoidance } from './src/server/stockCandidatePolicy';
 import { buildSourceEvidenceVisual, fillMissingSourceEvidence, resolveStockWithEvidenceFallback, resolveStockWithVerifiedEvidenceFallback } from './src/server/sourceEvidenceVisual';
 import { buildBankierSourceEvidenceText, extractBankierRssArticleText, fetchBankierArticleText } from './src/server/bankierArticleText';
-import { findLegacyFailedAutopilotArticleUrl, getNextPendingAutopilotRetry, isAutopilotRetryDue, isAutopilotRetryExhausted, isTransientAutopilotProviderError, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
+import { findLegacyFailedAutopilotArticleUrl, getNextPendingAutopilotRetry, isAutopilotRetryDue, isAutopilotRetryDeferred, isAutopilotRetryExhausted, isTransientAutopilotProviderError, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
 import { GEMINI_PRIMARY_MODEL, getGeminiApiKeys, getRotatedGeminiApiKeys, getGeminiFallbackModels, withGeminiModelFallback } from './src/server/modelRouting';
 import { fetchOfferCatalogCategory, resolveOfferCatalogSourceBase } from './src/server/offerCatalogFetch';
 import { GEMINI_NARRATION_REVISION_BUDGET_MS, GEMINI_REQUEST_BUDGET_MS, getGeminiHttpOptions, getGeminiRemainingBudgetMs } from './src/server/geminiRequestPolicy';
@@ -9456,7 +9456,7 @@ router.post('/autopilot/scheduler/retry-failed', async (req, res) => {
   const requestedEntry = requestedLink
     ? retryQueue.find((entry) => entry.article.link === requestedLink)
     : null;
-  if (requestedEntry && !isAutopilotRetryDue(requestedEntry)) {
+  if (requestedEntry && isAutopilotRetryDeferred(requestedEntry)) {
     return res.status(409).json({
       success: false,
       code: 'AUTOPILOT_RETRY_COOLDOWN',
