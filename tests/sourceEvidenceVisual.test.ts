@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   buildSourceEvidenceVisual,
   fillMissingSourceEvidence,
+  selectSourceEvidenceForScene,
   resolveStockWithEvidenceFallback,
   resolveStockWithVerifiedEvidenceFallback,
   selectSourceEvidenceForVisual
@@ -67,6 +68,28 @@ async function run() {
     mismatchedButLiteralEvidence[0].sourceEvidence,
     'Dino zatrudniło 100 nowych pracowników.',
     'literal evidence from another topic must be replaced with a source excerpt that supports this scene'
+  );
+
+
+  const longEvidenceSentence = 'Przedsiębiorstwa odnotowały superdlugiezlozoneterminologicznywyrazprzekraczajacylimitylayoutu w zestawieniu kosztów operacyjnych za ostatni kwartał.';
+  assert.equal(buildSourceEvidenceVisual(longEvidenceSentence, longEvidenceSentence), null,
+    'quote-card layout may reject a long unbreakable word without invalidating the factual quote');
+  const longEvidenceRepair = fillMissingSourceEvidence([
+    { voiceover_text: longEvidenceSentence, subtitles: longEvidenceSentence, searchKeyword: 'operating costs report' },
+    { voiceover_text: 'Sprawdź szczegóły.' }
+  ], longEvidenceSentence);
+  assert.equal(longEvidenceRepair[0].sourceEvidence, longEvidenceSentence,
+    'factual evidence auto-fill must not depend on quote-card line wrapping');
+
+  const sourceWithSeveralFacts = 'Dino opublikowało kwartalne wyniki. Dino zatrudniło 100 nowych pracowników w centrum dystrybucyjnym.';
+  const hiringScene = {
+    voiceover_text: 'Dino zatrudniło 100 nowych pracowników.',
+    subtitles: 'Dino zatrudniło 100 nowych pracowników.'
+  };
+  assert.equal(
+    selectSourceEvidenceForScene(sourceWithSeveralFacts, [hiringScene.voiceover_text], hiringScene),
+    'Dino zatrudniło 100 nowych pracowników w centrum dystrybucyjnym.',
+    'the selector returns a verbatim excerpt that passes factual QA'
   );
 
   const mixedScenes = [

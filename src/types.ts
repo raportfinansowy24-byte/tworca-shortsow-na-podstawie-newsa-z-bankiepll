@@ -417,6 +417,7 @@ export interface AutopilotRetryItem {
   lastFailedJobId?: string;
   retryPayloadJobId?: string;
   deferredUntil?: string;
+  terminalReason?: 'source_access_denied';
 }
 
 export interface AutopilotSchedulerState {

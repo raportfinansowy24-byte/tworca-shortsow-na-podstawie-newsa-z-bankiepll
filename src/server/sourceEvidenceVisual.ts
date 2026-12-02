@@ -92,20 +92,19 @@ function evidenceTokens(value: string): string[] {
     .filter((token) => token.length >= 4 && !GENERIC_EVIDENCE_HINTS.has(token));
 }
 
-/** Select an exact source fragment that best overlaps scene wording or the article topic. */
-export function selectSourceEvidenceForVisual(
+function rankedSourceEvidenceCandidates(
   sourceText: string,
   hints: readonly string[],
   topicHint = ''
-): string | null {
+): string[] {
   const source = String(sourceText || '').trim();
-  if (!source) return null;
+  if (!source) return [];
 
   const sceneTokens = new Set(evidenceTokens(hints.join(' ')));
   const topicTokens = new Set(evidenceTokens(topicHint));
-  if (!sceneTokens.size && !topicTokens.size) return null;
+  if (!sceneTokens.size && !topicTokens.size) return [];
 
-  const candidates = source
+  return source
     .split(/\r?\n|(?<=[.!?])\s+/u)
     .map((candidate) => candidate.replace(/\s+/g, ' ').trim())
     .filter((candidate) => candidate.length > 0 && candidate.length <= 600)
@@ -123,10 +122,37 @@ export function selectSourceEvidenceForVisual(
       };
     })
     .filter((item) => item.hasRelevantMatch && item.hasEnoughWords)
-    .sort((left, right) => right.score - left.score);
+    .sort((left, right) => right.score - left.score)
+    .map((item) => item.candidate);
+}
 
-  for (const item of candidates) {
-    if (buildSourceEvidenceVisual(source, item.candidate)) return item.candidate;
+/** Select an exact source fragment suitable for a branded visual quote card. */
+export function selectSourceEvidenceForVisual(
+  sourceText: string,
+  hints: readonly string[],
+  topicHint = ''
+): string | null {
+  return rankedSourceEvidenceCandidates(sourceText, hints, topicHint)
+    .find((candidate) => Boolean(buildSourceEvidenceVisual(sourceText, candidate))) || null;
+}
+
+/**
+ * Select source evidence by factual QA, independently of whether it can fit on
+ * a branded quote card. A valid citation must not be discarded because a word
+ * is long or the quote-card layout cannot wrap it.
+ */
+export function selectSourceEvidenceForScene<T extends Record<string, unknown>>(
+  sourceText: string,
+  hints: readonly string[],
+  scene: T,
+  topicHint = ''
+): string | null {
+  for (const candidate of rankedSourceEvidenceCandidates(sourceText, hints, topicHint)) {
+    const report = evaluateSourceEvidence(
+      [{ ...scene, sourceEvidence: candidate }],
+      { sourceText, ctaSceneIndex: -1, requireEvidence: true }
+    );
+    if (report.status === 'pass') return candidate;
   }
   return null;
 }
@@ -142,7 +168,7 @@ export function fillMissingSourceEvidence<T extends Record<string, unknown>>(
   return scenes.map((scene, index) => {
     if (index === scenes.length - 1) return scene;
     const currentEvidence = String(scene.sourceEvidence || '').trim();
-    if (currentEvidence && buildSourceEvidenceVisual(sourceText, currentEvidence)) {
+    if (currentEvidence) {
       const currentEvidenceReport = evaluateSourceEvidence(
         [{ ...scene, sourceEvidence: currentEvidence }],
         { sourceText, ctaSceneIndex: -1, requireEvidence: true }
@@ -153,15 +179,12 @@ export function fillMissingSourceEvidence<T extends Record<string, unknown>>(
       scene.voiceover_text || scene.voiceoverText || scene.voiceover || scene.narration || scene.subtitles || scene.caption || ''
     ).trim();
     const visualHint = String(scene.searchKeyword || scene.visualQuery || scene.visual_query || '').trim();
-    const selectedEvidence = selectSourceEvidenceForVisual(sourceText, [narration, visualHint]);
-    if (!selectedEvidence) return scene;
-    const supportReport = evaluateSourceEvidence(
-      [{ ...scene, sourceEvidence: selectedEvidence }],
-      { sourceText, ctaSceneIndex: -1, requireEvidence: true }
+    const selectedEvidence = selectSourceEvidenceForScene(
+      sourceText,
+      [narration, visualHint],
+      scene
     );
-    return supportReport.status === 'pass'
-      ? { ...scene, sourceEvidence: selectedEvidence }
-      : scene;
+    return selectedEvidence ? { ...scene, sourceEvidence: selectedEvidence } : scene;
   });
 }
 

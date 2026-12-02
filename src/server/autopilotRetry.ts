@@ -27,6 +27,7 @@ export interface AutopilotRetryEntry {
   lastFailedJobId?: string;
   retryPayloadJobId?: string;
   deferredUntil?: string;
+  terminalReason?: 'source_access_denied';
 }
 
 export function recordAutopilotFailure(
@@ -35,7 +36,7 @@ export function recordAutopilotFailure(
   error: string,
   jobId?: string,
   now = new Date().toISOString(),
-  options: { countFailure?: boolean; deferMs?: number } = {}
+  options: { countFailure?: boolean; deferMs?: number; terminalReason?: 'source_access_denied' } = {}
 ): AutopilotRetryEntry[] {
   const key = String(article.link || article.title || '').trim();
   if (!key) return entries;
@@ -51,13 +52,14 @@ export function recordAutopilotFailure(
   const next: AutopilotRetryEntry = {
     article: { ...article },
     failedAttempts,
-    status: failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES ? 'exhausted' : 'pending',
+    status: options.terminalReason || previous?.terminalReason || failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES ? 'exhausted' : 'pending',
     lastError: String(error || 'Nieznany błąd').slice(0, 3000),
     firstFailedAt: previous?.firstFailedAt || now,
     lastFailedAt: now,
     ...(jobId ? { lastFailedJobId: jobId, retryPayloadJobId: jobId } : previous?.lastFailedJobId ? { lastFailedJobId: previous.lastFailedJobId } : {}),
     ...(!jobId && previous?.retryPayloadJobId ? { retryPayloadJobId: previous.retryPayloadJobId } : {}),
-    ...(deferredUntil ? { deferredUntil } : previous?.deferredUntil ? { deferredUntil: previous.deferredUntil } : {})
+    ...(deferredUntil ? { deferredUntil } : previous?.deferredUntil ? { deferredUntil: previous.deferredUntil } : {}),
+    ...((options.terminalReason || previous?.terminalReason) ? { terminalReason: options.terminalReason || previous?.terminalReason } : {})
   };
 
   return [next, ...entries.filter((entry) =>
@@ -93,21 +95,21 @@ export function findLegacyFailedAutopilotArticleUrl(
 }
 
 export function isAutopilotRetryExhausted(
-  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts'>
+  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'terminalReason'>
 ): boolean {
-  return entry.status === 'exhausted' ||
+  return entry.status === 'exhausted' || Boolean(entry.terminalReason) ||
     !Number.isFinite(entry.failedAttempts) ||
     entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES;
 }
 
 export function isAutopilotRetryPending(
-  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts'>
+  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'terminalReason'>
 ): boolean {
   return entry.status === 'pending' && !isAutopilotRetryExhausted(entry);
 }
 
 export function isAutopilotRetryDue(
-  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'deferredUntil'>,
+  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'deferredUntil' | 'terminalReason'>,
   now = Date.now()
 ): boolean {
   if (!isAutopilotRetryPending(entry)) return false;
@@ -126,8 +128,13 @@ export function getAutopilotRetryDeferredUntil(
   return Number.isFinite(deferredAt) && deferredAt > now ? entry.deferredUntil : null;
 }
 
+export function isPermanentAutopilotSourceError(error: string): boolean {
+  return /Bankier\.pl zwrócił HTTP\s*403 podczas pobierania pełnej treści artykułu/iu.test(String(error || ''));
+}
+
 export function isTransientAutopilotProviderError(error: string): boolean {
-  return /HTTP\s*(?:403|408|425|429|5\d\d)|timeout|timed?\s*out|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|network error|generator AI nie zwrócił poprawnego scenariusza|provider.*(?:unavailable|overload|rate.?limit)/iu.test(String(error || ''));
+  // HTTP 403 is an access/permission denial, not a transient provider outage.
+  return /HTTP\s*(?:408|425|429|5\d\d)|timeout|timed?\s*out|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|network error|provider.*(?:unavailable|overload|rate.?limit)/iu.test(String(error || ''));
 }
 
 /**
@@ -144,7 +151,7 @@ export function normalizeAutopilotRetryQueue(
     return {
       ...entry,
       failedAttempts,
-      status: entry.status === 'exhausted' || failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES
+      status: entry.status === 'exhausted' || Boolean(entry.terminalReason) || failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES
         ? 'exhausted'
         : 'pending'
     };
@@ -152,9 +159,10 @@ export function normalizeAutopilotRetryQueue(
 }
 
 export function getNextPendingAutopilotRetry(
-  entries: AutopilotRetryEntry[]
+  entries: AutopilotRetryEntry[],
+  now = Date.now()
 ): AutopilotRetryEntry | null {
-  return entries.find((entry) => isAutopilotRetryDue(entry)) || null;
+  return entries.find((entry) => isAutopilotRetryDue(entry, now)) || null;
 }
 
 export function resolveAutopilotRetry(
@@ -258,8 +266,10 @@ export async function repairUntilPass<T, R extends { status: string }>(options: 
       previousError = undefined;
     } catch (error) {
       previousError = error instanceof Error ? error.message : String(error);
+      const repeatedFailure = errors.includes(previousError);
       if (errors.length >= 50) errors.shift();
       errors.push(previousError.slice(0, 1200));
+      if (repeatedFailure) break;
     }
 
     if (report.status !== 'pass') {

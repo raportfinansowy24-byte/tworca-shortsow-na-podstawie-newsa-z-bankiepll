@@ -88,7 +88,7 @@ import { buildStockClipSamplingFilter, isTrustedStockVideoDownloadUrl, stockClip
 import { cleanStockSearchQuery, scoreStockCandidateSoftAvoidance } from './src/server/stockCandidatePolicy';
 import { buildSourceEvidenceVisual, fillMissingSourceEvidence, resolveStockWithEvidenceFallback, resolveStockWithVerifiedEvidenceFallback } from './src/server/sourceEvidenceVisual';
 import { buildBankierSourceEvidenceText, extractBankierRssArticleText, fetchBankierArticleText } from './src/server/bankierArticleText';
-import { findLegacyFailedAutopilotArticleUrl, getAutopilotRetryDeferredUntil, getNextPendingAutopilotRetry, isAutopilotRetryDue, isAutopilotRetryExhausted, isTransientAutopilotProviderError, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
+import { findLegacyFailedAutopilotArticleUrl, getAutopilotRetryDeferredUntil, getNextPendingAutopilotRetry, isAutopilotRetryDue, isAutopilotRetryExhausted, isPermanentAutopilotSourceError, isTransientAutopilotProviderError, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
 import { GEMINI_PRIMARY_MODEL, getGeminiApiKeys, getRotatedGeminiApiKeys, getGeminiFallbackModels, withGeminiModelFallback } from './src/server/modelRouting';
 import { fetchOfferCatalogCategory, resolveOfferCatalogSourceBase } from './src/server/offerCatalogFetch';
 import { GEMINI_NARRATION_REVISION_BUDGET_MS, GEMINI_REQUEST_BUDGET_MS, getGeminiHttpOptions, getGeminiRemainingBudgetMs } from './src/server/geminiRequestPolicy';
@@ -8747,7 +8747,8 @@ function queueFailedAutopilotArticle(
     now,
     {
       countFailure: !isTransientAutopilotProviderError(error),
-      deferMs: isTransientAutopilotProviderError(error) ? 6 * 60 * 60 * 1000 : 0
+      deferMs: isTransientAutopilotProviderError(error) ? 6 * 60 * 60 * 1000 : 0,
+      ...(isPermanentAutopilotSourceError(error) ? { terminalReason: 'source_access_denied' as const } : {})
     }
   );
   const entry = schedulerState.retryQueue.find((item) => item.article.link === retryArticle.link);
@@ -9055,21 +9056,33 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
       maxAttempts: MAX_STORYBOARD_QA_REPAIR_ATTEMPTS,
       revise: async (currentReport, attempt, previousError) => {
         console.warn('[Shorts Editor QA] Poprawka storyboardu nr ' + attempt + '/' + MAX_STORYBOARD_QA_REPAIR_ATTEMPTS + '. Problemy: ' + currentReport.findings.map((finding) => finding.message).join(' | '));
-        const revisedScript = await generateSmartOrGeminiViralScript({
-          ...scriptRequest,
-          revisionInstruction: buildShortsEditorQaRevisionInstruction(
-            currentReport,
-            attempt,
-            MAX_STORYBOARD_QA_REPAIR_ATTEMPTS,
-            previousError
-          )
-        });
-        // The model can omit or misattach evidence on a revision. Rebuild only
-        // source-verifiable excerpts before every QA pass; never weaken fact QA.
-        return {
-          ...revisedScript,
-          scenes: fillMissingSourceEvidence(revisedScript.scenes, qaOptions.sourceText)
-        };
+        try {
+          const revisedScript = await generateSmartOrGeminiViralScript({
+            ...scriptRequest,
+            revisionInstruction: buildShortsEditorQaRevisionInstruction(
+              currentReport,
+              attempt,
+              MAX_STORYBOARD_QA_REPAIR_ATTEMPTS,
+              previousError
+            )
+          });
+          // The model can omit or misattach evidence on a revision. Rebuild only
+          // source-verifiable excerpts before every QA pass; never weaken fact QA.
+          return {
+            ...revisedScript,
+            scenes: fillMissingSourceEvidence(revisedScript.scenes, qaOptions.sourceText)
+          };
+        } catch (revisionError) {
+          // A malformed/unavailable model response must not erase a usable storyboard.
+          // Try a deterministic evidence-only repair from the exact article corpus.
+          const locallyRepairedScenes = fillMissingSourceEvidence(scriptData.scenes, qaOptions.sourceText);
+          const recoveredEvidenceCount = locallyRepairedScenes.filter((scene, index) =>
+            String(scene.sourceEvidence || '') !== String(scriptData.scenes[index]?.sourceEvidence || '')
+          ).length;
+          if (recoveredEvidenceCount === 0) throw revisionError;
+          console.warn('[Shorts Editor QA] Model nie zwrócił poprawnego scenariusza; zastosowano lokalne uzupełnienie ' + recoveredEvidenceCount + ' cytatów ze źródła, bez zmiany narracji.');
+          return { ...scriptData, scenes: locallyRepairedScenes };
+        }
       },
       evaluate: (revisedScript) => evaluateShortStoryboard(revisedScript.scenes, qaOptions),
       onAttempt: (attempt, currentReport, previousError) => {

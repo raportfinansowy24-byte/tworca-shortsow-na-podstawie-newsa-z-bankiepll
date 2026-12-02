@@ -3,6 +3,7 @@ import {
   getNextPendingAutopilotRetry,
   getAutopilotRetryDeferredUntil,
   isAutopilotRetryDue,
+  isPermanentAutopilotSourceError,
   isTransientAutopilotProviderError,
   MAX_AUTOPILOT_ARTICLE_FAILURES,
   isAutopilotRetryExhausted,
@@ -98,6 +99,24 @@ assert.equal(exhausted.attempts, 3, 'jawny limit jest dostępny wyłącznie dla 
 assert.equal(exhausted.value, 'still-invalid');
 
 
+
+let repeatedFailureCalls = 0;
+const repeatedFailureResult = await repairUntilPass<string, QaReport>({
+  initialValue: 'still-invalid',
+  initialReport,
+  maxAttempts: 3,
+  revise: async () => {
+    repeatedFailureCalls += 1;
+    throw new Error('Generator AI nie zwrócił poprawnego scenariusza');
+  },
+  evaluate: () => initialReport,
+  sleep: async () => {}
+});
+assert.equal(repeatedFailureResult.passed, false);
+assert.equal(repeatedFailureResult.attempts, 2, 'identical consecutive technical failures stop further paid repair calls');
+assert.equal(repeatedFailureCalls, 2);
+assert.equal(repeatedFailureResult.errors.length, 2);
+
 const cacheExpected = {
   text: 'Rynek rośnie. Sprawdź szczegóły.',
   language: 'pl',
@@ -168,17 +187,38 @@ assert.equal(queue[0].failedAttempts, 1);
 assert.equal(queue[0].status, 'pending');
 assert.equal(getNextPendingAutopilotRetry(queue)?.article.link, article.link);
 
-const providerFailure = 'Bankier.pl zwrócił HTTP 403 podczas pobierania pełnej treści artykułu.';
-assert.equal(isTransientAutopilotProviderError(providerFailure), true);
+const sourceAccessDenied = 'Bankier.pl zwrócił HTTP 403 podczas pobierania pełnej treści artykułu.';
+assert.equal(isPermanentAutopilotSourceError(sourceAccessDenied), true, 'Bankier article access denial is terminal');
+assert.equal(isTransientAutopilotProviderError(sourceAccessDenied), false, 'HTTP 403 must not be deferred as a temporary outage');
+const blockedSourceQueue = recordAutopilotFailure([], article, sourceAccessDenied, undefined, '2026-12-02T12:00:00.000Z', { terminalReason: 'source_access_denied' });
+assert.equal(blockedSourceQueue[0].failedAttempts, 1, 'the actual failed run remains visible');
+assert.equal(blockedSourceQueue[0].status, 'exhausted', 'a permanent source denial is terminal after one failed fetch');
+assert.equal(blockedSourceQueue[0].terminalReason, 'source_access_denied');
+assert.equal(getNextPendingAutopilotRetry(blockedSourceQueue), null, 'a forbidden article is not retried automatically');
+const staleBlockedSource = {
+  ...blockedSourceQueue[0],
+  status: 'pending' as const
+};
+const normalizedBlockedSource = normalizeAutopilotRetryQueue([staleBlockedSource])[0];
+assert.equal(normalizedBlockedSource.status, 'exhausted', 'terminal source denials stay blocked after a state reload');
+assert.equal(getNextPendingAutopilotRetry([staleBlockedSource]), null, 'terminalReason blocks retry even if persisted status is stale');
+
+const transientProviderFailure = 'Dostawca zwrócił HTTP 503 podczas pobierania treści.';
+assert.equal(isTransientAutopilotProviderError(transientProviderFailure), true);
 assert.equal(isTransientAutopilotProviderError('Shorts Editor QA nie uzyskało statusu pass'), false);
-const deferredQueue = recordAutopilotFailure(queue, article, providerFailure, undefined, '2026-12-02T12:00:00.000Z', { countFailure: false, deferMs: 6 * 60 * 60 * 1000 });
+assert.equal(
+  isTransientAutopilotProviderError('Generator AI nie zwrócił poprawnego scenariusza; nie tworzę wersji, która mogłaby pominąć komentarz.'),
+  false,
+  'malformed AI script output is a failed run, not a provider outage eligible for endless cooldown retries'
+);
+const deferredQueue = recordAutopilotFailure(queue, article, transientProviderFailure, undefined, '2026-12-02T12:00:00.000Z', { countFailure: false, deferMs: 6 * 60 * 60 * 1000 });
 assert.equal(deferredQueue[0].failedAttempts, 1, 'provider outage must not consume editorial failure budget');
 assert.equal(deferredQueue[0].status, 'pending');
 assert.equal(isAutopilotRetryDue(deferredQueue[0], Date.parse('2026-12-02T13:00:00.000Z')), false);
 assert.equal(isAutopilotRetryDue(deferredQueue[0], Date.parse('2026-12-02T18:00:00.000Z')), true);
 assert.equal(getAutopilotRetryDeferredUntil(deferredQueue[0], Date.parse('2026-12-02T13:00:00.000Z')), '2026-12-02T18:00:00.000Z', 'cooldown exposes its exact resume deadline');
 assert.equal(getAutopilotRetryDeferredUntil(deferredQueue[0], Date.parse('2026-12-02T18:00:00.000Z')), null, 'expired cooldown no longer blocks manual retry');
-assert.equal(getNextPendingAutopilotRetry(deferredQueue), null, 'bulk retry selector skips entries inside provider cooldown');
+assert.equal(getNextPendingAutopilotRetry(deferredQueue, Date.parse('2026-12-02T13:00:00.000Z')), null, 'bulk retry selector skips entries inside provider cooldown');
 
 for (let attempt = 2; attempt <= MAX_AUTOPILOT_ARTICLE_FAILURES; attempt += 1) {
   queue = recordAutopilotFailure(
