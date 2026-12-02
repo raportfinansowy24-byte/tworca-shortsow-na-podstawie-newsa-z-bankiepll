@@ -134,7 +134,7 @@ export function isPermanentAutopilotSourceError(error: string): boolean {
 
 export function isTransientAutopilotProviderError(error: string): boolean {
   // HTTP 403 is an access/permission denial, not a transient provider outage.
-  return /HTTP\\s*(?:408|425|429|5\\d\\d)|timeout|timed?\\s*out|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|network error|generator AI nie zwrócił poprawnego scenariusza|provider.*(?:unavailable|overload|rate.?limit)/iu.test(String(error || ''));
+  return /HTTP\s*(?:408|425|429|5\d\d)|timeout|timed?\s*out|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|network error|generator AI nie zwrócił poprawnego scenariusza|provider.*(?:unavailable|overload|rate.?limit)/iu.test(String(error || ''));
 }
 
 /**
