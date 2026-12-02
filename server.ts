@@ -88,7 +88,7 @@ import { buildStockClipSamplingFilter, isTrustedStockVideoDownloadUrl, stockClip
 import { cleanStockSearchQuery, scoreStockCandidateSoftAvoidance } from './src/server/stockCandidatePolicy';
 import { buildSourceEvidenceVisual, fillMissingSourceEvidence, resolveStockWithEvidenceFallback, resolveStockWithVerifiedEvidenceFallback } from './src/server/sourceEvidenceVisual';
 import { buildBankierSourceEvidenceText, extractBankierRssArticleText, fetchBankierArticleText } from './src/server/bankierArticleText';
-import { findLegacyFailedAutopilotArticleUrl, getAutopilotRetryDeferredUntil, getNextPendingAutopilotRetry, isAutopilotRetryDue, isAutopilotRetryExhausted, isPermanentAutopilotSourceError, isTransientAutopilotProviderError, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
+import { findLegacyFailedAutopilotArticleUrl, getAutopilotRetryDeferredUntil, getNextPendingAutopilotRetry, isAutopilotRetryDue, isAutopilotRetryExhausted, isPermanentAutopilotSourceError, isTransientAutopilotProviderError, isAutopilotArticlePermanentlyBlocked, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
 import { GEMINI_PRIMARY_MODEL, getGeminiApiKeys, getRotatedGeminiApiKeys, getGeminiFallbackModels, withGeminiModelFallback } from './src/server/modelRouting';
 import { fetchOfferCatalogCategory, resolveOfferCatalogSourceBase } from './src/server/offerCatalogFetch';
 import { GEMINI_NARRATION_REVISION_BUDGET_MS, GEMINI_REQUEST_BUDGET_MS, getGeminiHttpOptions, getGeminiRemainingBudgetMs } from './src/server/geminiRequestPolicy';
@@ -8935,14 +8935,11 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
         throw new Error('Brak artykułów z portalu Bankier.pl do przetworzenia.');
       }
       // Never select an article already marked as permanently inaccessible (e.g. HTTP 403).
-      const permanentlyBlockedUrls = new Set(
-        (schedulerState.retryQueue || [])
-          .filter((entry) => entry.terminalReason === 'source_access_denied' || isAutopilotRetryExhausted(entry))
-          .map((entry) => String(entry.article?.link || '').trim())
-          .filter(Boolean)
-      );
       const eligibleArticles = articles.filter((article: any) =>
-        !permanentlyBlockedUrls.has(String(article?.link || article?.url || '').trim())
+        !isAutopilotArticlePermanentlyBlocked(
+          String(article?.link || article?.url || ''),
+          schedulerState.retryQueue || []
+        )
       );
       if (eligibleArticles.length === 0) {
         throw new Error('Brak dostępnych artykułów Bankier.pl: wszystkie znalezione źródła są już oznaczone jako niedostępne lub wyczerpane.');
