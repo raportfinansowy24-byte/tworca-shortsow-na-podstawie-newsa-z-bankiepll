@@ -206,6 +206,11 @@ assert.equal(getNextPendingAutopilotRetry([staleBlockedSource]), null, 'terminal
 const transientProviderFailure = 'Dostawca zwrócił HTTP 503 podczas pobierania treści.';
 assert.equal(isTransientAutopilotProviderError(transientProviderFailure), true);
 assert.equal(isTransientAutopilotProviderError('Shorts Editor QA nie uzyskało statusu pass'), false);
+assert.equal(
+  isTransientAutopilotProviderError('Generator AI nie zwrócił poprawnego scenariusza; nie tworzę wersji, która mogłaby pominąć komentarz.'),
+  false,
+  'malformed AI script output is a failed run, not a provider outage eligible for endless cooldown retries'
+);
 const deferredQueue = recordAutopilotFailure(queue, article, transientProviderFailure, undefined, '2026-12-02T12:00:00.000Z', { countFailure: false, deferMs: 6 * 60 * 60 * 1000 });
 assert.equal(deferredQueue[0].failedAttempts, 1, 'provider outage must not consume editorial failure budget');
 assert.equal(deferredQueue[0].status, 'pending');
