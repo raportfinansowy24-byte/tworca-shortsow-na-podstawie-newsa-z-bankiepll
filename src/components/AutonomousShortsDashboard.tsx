@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, CheckCircle2, Clock3, ExternalLink, Film, Pause, Play, RefreshCw } from 'lucide-react';
 import type { AutopilotSchedulerState } from '../types';
+import { MAX_AUTOPILOT_ARTICLE_FAILURES } from '../config/autopilotLimits';
 
 interface AutonomousShortsDashboardProps {
   state: AutopilotSchedulerState | null;
@@ -44,8 +45,9 @@ export const AutonomousShortsDashboard: React.FC<AutonomousShortsDashboardProps>
   const runOnceDisabled = !state || runOnceLoading || state.lastRunStatus === 'running';
   const history = state?.history || [];
   const retryQueue = state?.retryQueue || [];
-  // Legacy exhausted entries are reactivated on server startup; all retained entries are retryable.
-  const pendingRetries = retryQueue;
+  const pendingRetries = retryQueue.filter((entry) =>
+    entry.status === 'pending' && entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES
+  );
   const slots = state?.dailySlots?.length ? state.dailySlots : ['06:00', '11:00', '16:00', '21:00'];
 
   return (
@@ -165,31 +167,39 @@ export const AutonomousShortsDashboard: React.FC<AutonomousShortsDashboardProps>
               <div className="mb-4 flex flex-col gap-1">
                 <h2 className="font-bold text-white">Kolejka ponowień</h2>
                 <p className="text-xs text-slate-400">
-                  Liczba poprawek jest bez limitu. Każdy wpis możesz ponowić osobno przyciskiem „Popraw ten short”; globalny przycisk ponawia najstarszy wpis. Udany render automatycznie usuwa wpis z kolejki.
+                  Limit wynosi {MAX_AUTOPILOT_ARTICLE_FAILURES} nieudane przebiegi artykułu. Każdy przebieg ma maksymalnie 3 poprawki storyboardu. Po wyczerpaniu limitu ponowienia są blokowane; wpis pozostaje w kolejce do ręcznego usunięcia.
                 </p>
               </div>
               <div className="space-y-3">
                 {retryQueue.slice(0, 6).map((entry) => (
                   <article key={entry.article.link} className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-semibold text-amber-200">
-                        Oczekuje na ponowienie — bez limitu prób
+                      <span className={entry.status === 'exhausted' || entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES ? 'font-semibold text-rose-300' : 'font-semibold text-amber-200'}>
+                        {entry.status === 'exhausted' || entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES
+                          ? 'Limit ponowień wyczerpany'
+                          : 'Oczekuje na ponowienie'}
                       </span>
-                      <span className="text-slate-500">Nieudane przebiegi: {entry.failedAttempts}</span>
+                      <span className="text-slate-500">Nieudane przebiegi: {entry.failedAttempts}/{MAX_AUTOPILOT_ARTICLE_FAILURES}</span>
                       <span className="text-slate-500">{formatDate(entry.lastFailedAt)}</span>
                     </div>
                     <p className="mt-1 text-sm font-semibold text-white">{entry.article.title}</p>
                     <p className="mt-1 line-clamp-3 text-xs text-rose-300">{entry.lastError}</p>
                     <div className="mt-3 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onRetryArticle(entry.article.link)}
-                        disabled={runOnceDisabled || retryLoading || Boolean(retryingArticleLink) || Boolean(removingArticleLink)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-700/70 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <RefreshCw className={retryingArticleLink === entry.article.link ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
-                        {retryingArticleLink === entry.article.link ? 'Ponawiam…' : 'Popraw ten short'}
-                      </button>
+                      {entry.status === 'pending' && entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES ? (
+                        <button
+                          type="button"
+                          onClick={() => onRetryArticle(entry.article.link)}
+                          disabled={runOnceDisabled || retryLoading || Boolean(retryingArticleLink) || Boolean(removingArticleLink)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-700/70 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <RefreshCw className={retryingArticleLink === entry.article.link ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
+                          {retryingArticleLink === entry.article.link ? 'Ponawiam…' : 'Popraw ten short'}
+                        </button>
+                      ) : (
+                        <span className="rounded-lg border border-rose-900/60 px-3 py-2 text-xs font-medium text-rose-300">
+                          Ponowienie zablokowane
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={() => onRemoveRetry(entry.article.link)}
