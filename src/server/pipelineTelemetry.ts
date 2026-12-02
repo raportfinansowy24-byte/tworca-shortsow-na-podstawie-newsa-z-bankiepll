@@ -101,13 +101,12 @@ export interface AutopilotPreflightPlanInput {
 /** Redact credentials and signed URLs before error text enters durable telemetry. */
 export function sanitizePipelineTelemetryMessage(value: unknown, limit = 1000): string {
   return String(value ?? 'Unknown error')
-    .replace(/https?:\\/\\/[^\\s)]+/giu, '[url]')
-    .replace(/\\b(?:sb_secret_|sk-)[A-Za-z0-9_-]{8,}\\b/gu, '[redacted]')
-    .replace(/\\bBearer\\s+[A-Za-z0-9._~+/-]+=*/giu, 'Bearer [redacted]')
-    .replace(/[\\u0000-\\u001f\\u007f]/gu, ' ')
+    .replace(/https?:\/\/[^\s)]+/giu, '[url]')
+    .replace(/\b(?:sb_secret_|sk-)[A-Za-z0-9_-]{8,}\b/gu, '[redacted]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/giu, 'Bearer [redacted]')
+    .replace(/[\u0000-\u001f\u007f]/gu, ' ')
     .slice(0, Math.max(1, Math.min(1200, Math.trunc(limit) || 1000)));
 }
-
 function safeAutopilotArticleUrl(value?: string): string | null {
   if (!value) return null;
   try {
