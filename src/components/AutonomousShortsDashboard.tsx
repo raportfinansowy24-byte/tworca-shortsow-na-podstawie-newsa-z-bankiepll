@@ -45,9 +45,11 @@ export const AutonomousShortsDashboard: React.FC<AutonomousShortsDashboardProps>
   const runOnceDisabled = !state || runOnceLoading || state.lastRunStatus === 'running';
   const history = state?.history || [];
   const retryQueue = state?.retryQueue || [];
-  const pendingRetries = retryQueue.filter((entry) =>
-    entry.status === 'pending' && entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES
-  );
+  const pendingRetries = retryQueue.filter((entry) => {
+    const deferredAt = entry.deferredUntil ? Date.parse(entry.deferredUntil) : Number.NaN;
+    const inCooldown = Number.isFinite(deferredAt) && deferredAt > Date.now();
+    return entry.status === 'pending' && entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES && !inCooldown;
+  });
   const slots = state?.dailySlots?.length ? state.dailySlots : ['06:00', '11:00', '16:00', '21:00'];
 
   return (
@@ -171,13 +173,16 @@ export const AutonomousShortsDashboard: React.FC<AutonomousShortsDashboardProps>
                 </p>
               </div>
               <div className="space-y-3">
-                {retryQueue.slice(0, 6).map((entry) => (
+                {retryQueue.slice(0, 6).map((entry) => {
+                  const deferredAt = entry.deferredUntil ? Date.parse(entry.deferredUntil) : Number.NaN;
+                  const inCooldown = Number.isFinite(deferredAt) && deferredAt > Date.now();
+                  return (
                   <article key={entry.article.link} className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span className={entry.status === 'exhausted' || entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES ? 'font-semibold text-rose-300' : 'font-semibold text-amber-200'}>
                         {entry.status === 'exhausted' || entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES
                           ? 'Limit ponowień wyczerpany'
-                          : 'Oczekuje na ponowienie'}
+                          : inCooldown ? 'Wstrzymany — cooldown dostawcy' : 'Oczekuje na ponowienie'}
                       </span>
                       <span className="text-slate-500">Nieudane przebiegi: {entry.failedAttempts}/{MAX_AUTOPILOT_ARTICLE_FAILURES}</span>
                       <span className="text-slate-500">{formatDate(entry.lastFailedAt)}</span>
@@ -185,7 +190,11 @@ export const AutonomousShortsDashboard: React.FC<AutonomousShortsDashboardProps>
                     <p className="mt-1 text-sm font-semibold text-white">{entry.article.title}</p>
                     <p className="mt-1 line-clamp-3 text-xs text-rose-300">{entry.lastError}</p>
                     <div className="mt-3 flex flex-wrap gap-2">
-                      {entry.status === 'pending' && entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES ? (
+                      {inCooldown ? (
+                        <span className="rounded-lg border border-amber-500/40 px-3 py-2 text-xs font-medium text-amber-200">
+                          Ponowienie dostępne: {formatDate(entry.deferredUntil)}
+                        </span>
+                      ) : entry.status === 'pending' && entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES ? (
                         <button
                           type="button"
                           onClick={() => onRetryArticle(entry.article.link)}
@@ -210,7 +219,8 @@ export const AutonomousShortsDashboard: React.FC<AutonomousShortsDashboardProps>
                       </button>
                     </div>
                   </article>
-                ))}
+                  );
+                })}
                 {retryQueue.length > 6 && <p className="text-xs text-slate-500">Pozostałe wpisy: {retryQueue.length - 6}</p>}
               </div>
             </section>
