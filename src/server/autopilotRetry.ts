@@ -159,9 +159,10 @@ export function normalizeAutopilotRetryQueue(
 }
 
 export function getNextPendingAutopilotRetry(
-  entries: AutopilotRetryEntry[]
+  entries: AutopilotRetryEntry[],
+  now = Date.now()
 ): AutopilotRetryEntry | null {
-  return entries.find((entry) => isAutopilotRetryDue(entry)) || null;
+  return entries.find((entry) => isAutopilotRetryDue(entry, now)) || null;
 }
 
 export function resolveAutopilotRetry(
