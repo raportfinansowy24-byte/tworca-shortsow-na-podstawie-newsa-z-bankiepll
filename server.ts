@@ -2786,6 +2786,7 @@ async function processCombineScenesJob(jobId: string, payload: CombineScenesPayl
         secondsPerSpeechUnit: calibratedSecondsPerUnit,
         speed: ttsSpeed,
         targetDurationSeconds: TARGET_SHORT_DURATION_SECONDS,
+        minimumAcceptableDurationSeconds: MIN_SHORT_DURATION_SECONDS,
         maxTotalDurationSeconds: MAX_SHORT_DURATION_SECONDS,
         maxRevisionAttempts: 4,
         narrationPaddingSeconds: 0,
