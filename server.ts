@@ -8850,7 +8850,7 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
     });
     await recordAutopilotPipelineRun({
       runId: pipelineRunId,
-      jobId: selectedJobId || pipelineRunId,
+      jobId: selectedJobId,
       title: String(selectedCandidate?.title || 'Auto-Pilot — wybór artykułu'),
       articleUrl: typeof selectedCandidate?.link === 'string' ? selectedCandidate.link : undefined,
       niche: String(selectedCandidate?.category || schedulerState.niche || 'Finanse & Biznes'),
