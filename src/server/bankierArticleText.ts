@@ -1,6 +1,6 @@
 export interface BankierArticleText {
   text: string;
-  source: 'json-ld' | 'article-html';
+  source: 'json-ld' | 'article-html' | 'rss-content';
   characterCount: number;
 }
 
@@ -109,6 +109,13 @@ function cleanArticleHtml(value: string): string {
     .replace(/\n{2,}/g, '\n')
     .trim()
     .slice(0, MAX_ARTICLE_TEXT_LENGTH);
+}
+
+export function extractBankierRssArticleText(value: string): BankierArticleText | null {
+  if (typeof value !== 'string' || value.trim().length === 0) return null;
+  const text = cleanArticleHtml(value);
+  if (text.length < MIN_ARTICLE_TEXT_LENGTH) return null;
+  return { text, source: 'rss-content', characterCount: text.length };
 }
 
 function collectJsonLdArticleBodies(value: unknown, output: string[], depth = 0): void {
