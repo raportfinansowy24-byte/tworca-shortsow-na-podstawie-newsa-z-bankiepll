@@ -68,7 +68,7 @@ import { selectAdaptiveBackgroundMusic } from './src/server/adaptiveMusicStrateg
 import type { HighlightBoardOptions } from './src/server/highlightBoards';
 import { generateKaraokeCaptionAss } from './src/server/karaokeCaptions';
 import { buildMotionFilter, generateSceneSoundEffect, motionSoundSpecForBeat } from './src/server/motionSoundRenderer';
-import { getLearningSignals, recordHookVariants, recordPipelineEvent, recordPipelineRun, recordAutopilotPipelineRun, recordRetentionMetric, recordQaRepairTelemetry, updatePipelineRunStatus } from './src/server/pipelineTelemetry';
+import { getLearningSignals, recordHookVariants, recordPipelineEvent, recordPipelineRun, recordAutopilotPipelineRun, recordRetentionMetric, recordQaRepairTelemetry, updatePipelineRunStatus, buildAutopilotPreflightPlan, sanitizePipelineTelemetryMessage, type AutopilotPreflightStage } from './src/server/pipelineTelemetry';
 import { buildShortsEditorQaRevisionInstruction, evaluateRenderedShort, evaluateShortStoryboard, hasNarrationWithinWordRanges, shouldBlockQa } from './src/server/shortsEditorQa';
 import { buildVisualAnalysisUnavailableReport, buildVisualSemanticReport, parseCompleteVisualSemanticResponse, type VisualSemanticReport, type VisualSemanticSample } from './src/server/shortsVisualSemanticQa';
 import { applyQaRepairAssets, buildQaRepairFailureReport, executeQaRepairOnce, QaRepairCancelledError, resolveUniqueQaRepairAssets, selectQaRepairCandidates, validatedPexelsRepairMetadata } from './src/server/qaRepair';
@@ -8835,9 +8835,34 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
   let selectedCandidate: any = null;
   let selectedJobId: string | undefined;
   let selectedRetryEntry: AutopilotRetryEntry | null = null;
+  const pipelineRunId = \`run_autopilot_\${Date.now()}_\${Math.random().toString(36).slice(2, 7)}\`;
+  let pipelineStage: AutopilotPreflightStage = 'article_selection';
+  let pipelineSelectionSource = '';
+
+  const persistAutopilotPreflight = async (status: 'queued' | 'failed', error?: unknown) => {
+    const plan = buildAutopilotPreflightPlan({
+      stage: pipelineStage,
+      slotTrigger,
+      articleTitle: selectedCandidate?.title,
+      articleUrl: selectedCandidate?.link,
+      selectionSource: pipelineSelectionSource,
+      error
+    });
+    await recordAutopilotPipelineRun({
+      runId: pipelineRunId,
+      jobId: selectedJobId || pipelineRunId,
+      title: String(selectedCandidate?.title || 'Auto-Pilot — wybór artykułu'),
+      articleUrl: typeof selectedCandidate?.link === 'string' ? selectedCandidate.link : undefined,
+      niche: String(selectedCandidate?.category || schedulerState.niche || 'Finanse & Biznes'),
+      source: isOneOffTest ? 'autopilot-test' : 'autopilot',
+      plan,
+      status
+    });
+  };
 
   try {
-    console.log(`[Autopilot 4x/dobę] Uruchamianie autonomicznego startu (Slot: ${slotTrigger})...`);
+    await persistAutopilotPreflight('queued');
+    console.log(\`[Autopilot 4x/dobę] Uruchamianie autonomicznego startu (Slot: \${slotTrigger})...\`);
 
     // 1. Retry queue ma priorytet nad nowymi newsami, aby nie gubić nieudanych shortów.
     selectedRetryEntry = slotTrigger === 'test-render'
@@ -8870,6 +8895,9 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
     }
     selectedCandidate = candidate;
     cachedCandidateDecision = null;
+    pipelineSelectionSource = selectionSource;
+    pipelineStage = 'storyboard_generation';
+    await persistAutopilotPreflight('queued');
 
     const articleContext = `Tytuł artykułu z Bankier.pl: "${candidate.title}"\nPodsumowanie i treść: ${candidate.description}\nKategoria: ${candidate.category}`;
 
@@ -8966,6 +8994,8 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
       ...scriptData,
       scenes: fillMissingSourceEvidence(scriptData.scenes, qaOptions.sourceText)
     };
+    pipelineStage = 'storyboard_qa';
+    await persistAutopilotPreflight('queued');
     const initialEditorQa = evaluateShortStoryboard(scriptData.scenes, qaOptions);
     const qaRepairResult = await repairUntilPass({
       initialValue: scriptData,
@@ -9004,9 +9034,13 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
       );
     }
 
+    pipelineStage = 'job_creation';
+    await persistAutopilotPreflight('queued');
+
     // 4. Konfiguracja renderera FFmpeg z autonomicznymi decyzjami SI
     const jobId = `job_auto_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     selectedJobId = jobId;
+    pipelineStage = 'render_start';
     const baseUrl = explicitBaseUrl || getPublicBaseUrl();
 
     const aiDecisions: AiViralDecisions = (scriptData as any).aiDecisions || deriveAiViralDecisions(
@@ -9109,10 +9143,18 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
     await flushJobsToDisk();
     queueShortJobSnapshot(newJob as ShortJobSnapshot, true);
     void recordAutopilotPipelineRun({
-      runId: jobId, jobId, title: candidate.title, articleUrl: candidate.link,
+      runId: pipelineRunId, jobId, title: candidate.title, articleUrl: candidate.link,
       niche: String(candidate.category || schedulerState.niche || 'Finanse & Biznes'),
       hookText: String(scriptData.scenes?.[0]?.voiceover_text || scriptData.scenes?.[0]?.caption || ''),
-      source: isOneOffTest ? 'autopilot-test' : 'autopilot', plan: scriptData as unknown as Record<string, unknown>, status: 'queued'
+      source: isOneOffTest ? 'autopilot-test' : 'autopilot',
+      plan: {
+        ...(scriptData as unknown as Record<string, unknown>),
+        autopilotPreflight: buildAutopilotPreflightPlan({
+          stage: pipelineStage, slotTrigger, articleTitle: candidate.title,
+          articleUrl: candidate.link, selectionSource: pipelineSelectionSource
+        })
+      },
+      status: 'queued'
     });
 
     // 5. Zapisz wpis w historii schedulera z prognozą dochodu i algorytmem Virality Score przed renderem
@@ -9151,7 +9193,7 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
         const finishedJob = jobsStore.get(jobId);
         if (finishedJob?.status === 'completed') {
           runRecord.status = 'completed';
-          void updatePipelineRunStatus(jobId, 'completed', jobId);
+          void updatePipelineRunStatus(pipelineRunId, 'completed', jobId);
           runRecord.videoUrl = finishedJob.outputUrl;
           runRecord.outputFilename = finishedJob.outputFilename;
           runRecord.duration = finishedJob.duration;
@@ -9159,7 +9201,9 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
           markAutopilotArticleCompleted(candidate.link);
         } else {
           runRecord.status = 'failed';
-          void updatePipelineRunStatus(jobId, 'failed', jobId, { quality_gate: { error: finishedJob?.error || 'Błąd renderowania wideo' } });
+          const renderError = sanitizePipelineTelemetryMessage(finishedJob?.error || 'Błąd renderowania wideo');
+          void updatePipelineRunStatus(pipelineRunId, 'failed', jobId, { quality_gate: { status: 'failed', stage: 'render', error: renderError } });
+          void recordPipelineEvent({ runId: pipelineRunId, jobId, eventType: 'render_failed', payload: { stage: 'render', error: renderError } });
           runRecord.error = finishedJob?.error || 'Błąd renderowania wideo';
           queueFailedAutopilotArticle(candidate, runRecord.error, jobId);
           schedulerState.lastRunStatus = 'failed';
@@ -9168,7 +9212,9 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
       })
       .catch((err) => {
         runRecord.status = 'failed';
-        void updatePipelineRunStatus(jobId, 'failed', jobId, { quality_gate: { error: (err as Error).message } });
+        const renderError = sanitizePipelineTelemetryMessage(err instanceof Error ? err.message : err);
+        void updatePipelineRunStatus(pipelineRunId, 'failed', jobId, { quality_gate: { status: 'failed', stage: 'render', error: renderError } });
+        void recordPipelineEvent({ runId: pipelineRunId, jobId, eventType: 'render_failed', payload: { stage: 'render', error: renderError } });
         runRecord.error = (err as Error).message;
         queueFailedAutopilotArticle(candidate, runRecord.error, jobId);
         schedulerState.lastRunStatus = 'failed';
@@ -9186,7 +9232,18 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    const telemetryError = sanitizePipelineTelemetryMessage(message);
     console.error('❌ [Autopilot 4x/dobę] Błąd wykonywania cyklu:', err);
+    await persistAutopilotPreflight('failed', telemetryError);
+    await updatePipelineRunStatus(pipelineRunId, 'failed', selectedJobId, {
+      quality_gate: { status: 'failed', stage: pipelineStage, preflight: true, error: telemetryError }
+    });
+    void recordPipelineEvent({
+      runId: pipelineRunId,
+      jobId: selectedJobId,
+      eventType: 'render_failed',
+      payload: { stage: pipelineStage, preflight: true, error: telemetryError, slotTrigger }
+    });
     if (selectedCandidate) {
       queueFailedAutopilotArticle(selectedCandidate, message, selectedJobId);
     } else {
