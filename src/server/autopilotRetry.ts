@@ -147,6 +147,18 @@ export function getNextPendingAutopilotRetry(
   return entries.find((entry) => isAutopilotRetryDue(entry)) || null;
 }
 
+export function findDueAutopilotRetry(
+  entries: AutopilotRetryEntry[],
+  articleLink: string,
+  now = Date.now()
+): AutopilotRetryEntry | null {
+  const key = String(articleLink || '').trim();
+  if (!key) return null;
+  return entries.find((entry) =>
+    String(entry.article?.link || '').trim() === key && isAutopilotRetryDue(entry, now)
+  ) || null;
+}
+
 export function resolveAutopilotRetry(
   entries: AutopilotRetryEntry[],
   articleLink: string
