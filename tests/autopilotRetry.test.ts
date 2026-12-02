@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   getNextPendingAutopilotRetry,
+  getAutopilotRetryDeferredUntil,
   isAutopilotRetryDue,
   isTransientAutopilotProviderError,
   MAX_AUTOPILOT_ARTICLE_FAILURES,
@@ -175,6 +176,9 @@ assert.equal(deferredQueue[0].failedAttempts, 1, 'provider outage must not consu
 assert.equal(deferredQueue[0].status, 'pending');
 assert.equal(isAutopilotRetryDue(deferredQueue[0], Date.parse('2026-12-02T13:00:00.000Z')), false);
 assert.equal(isAutopilotRetryDue(deferredQueue[0], Date.parse('2026-12-02T18:00:00.000Z')), true);
+assert.equal(getAutopilotRetryDeferredUntil(deferredQueue[0], Date.parse('2026-12-02T13:00:00.000Z')), '2026-12-02T18:00:00.000Z', 'cooldown exposes its exact resume deadline');
+assert.equal(getAutopilotRetryDeferredUntil(deferredQueue[0], Date.parse('2026-12-02T18:00:00.000Z')), null, 'expired cooldown no longer blocks manual retry');
+assert.equal(getNextPendingAutopilotRetry(deferredQueue), null, 'bulk retry selector skips entries inside provider cooldown');
 
 for (let attempt = 2; attempt <= MAX_AUTOPILOT_ARTICLE_FAILURES; attempt += 1) {
   queue = recordAutopilotFailure(
