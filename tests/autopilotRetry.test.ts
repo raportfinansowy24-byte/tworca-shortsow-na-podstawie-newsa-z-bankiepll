@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {
   getNextPendingAutopilotRetry,
+  isAutopilotRetryDue,
+  isTransientAutopilotProviderError,
   MAX_AUTOPILOT_ARTICLE_FAILURES,
   isAutopilotRetryExhausted,
   normalizeAutopilotRetryQueue,
@@ -164,6 +166,15 @@ assert.equal(queue.length, 1);
 assert.equal(queue[0].failedAttempts, 1);
 assert.equal(queue[0].status, 'pending');
 assert.equal(getNextPendingAutopilotRetry(queue)?.article.link, article.link);
+
+const providerFailure = 'Bankier.pl zwrócił HTTP 403 podczas pobierania pełnej treści artykułu.';
+assert.equal(isTransientAutopilotProviderError(providerFailure), true);
+assert.equal(isTransientAutopilotProviderError('Shorts Editor QA nie uzyskało statusu pass'), false);
+const deferredQueue = recordAutopilotFailure(queue, article, providerFailure, undefined, '2026-12-02T12:00:00.000Z', { countFailure: false, deferMs: 6 * 60 * 60 * 1000 });
+assert.equal(deferredQueue[0].failedAttempts, 1, 'provider outage must not consume editorial failure budget');
+assert.equal(deferredQueue[0].status, 'pending');
+assert.equal(isAutopilotRetryDue(deferredQueue[0], Date.parse('2026-12-02T13:00:00.000Z')), false);
+assert.equal(isAutopilotRetryDue(deferredQueue[0], Date.parse('2026-12-02T18:00:00.000Z')), true);
 
 for (let attempt = 2; attempt <= MAX_AUTOPILOT_ARTICLE_FAILURES; attempt += 1) {
   queue = recordAutopilotFailure(

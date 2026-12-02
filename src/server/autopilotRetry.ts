@@ -12,6 +12,8 @@ export interface RetryableAutopilotArticle {
   category?: string;
   pubDate?: string;
   imageUrl?: string | null;
+  articleText?: string;
+  articleTextSource?: 'rss-content';
 }
 
 export interface AutopilotRetryEntry {
@@ -24,6 +26,7 @@ export interface AutopilotRetryEntry {
   lastFailedAt: string;
   lastFailedJobId?: string;
   retryPayloadJobId?: string;
+  deferredUntil?: string;
 }
 
 export function recordAutopilotFailure(
@@ -31,7 +34,8 @@ export function recordAutopilotFailure(
   article: RetryableAutopilotArticle,
   error: string,
   jobId?: string,
-  now = new Date().toISOString()
+  now = new Date().toISOString(),
+  options: { countFailure?: boolean; deferMs?: number } = {}
 ): AutopilotRetryEntry[] {
   const key = String(article.link || article.title || '').trim();
   if (!key) return entries;
@@ -39,7 +43,11 @@ export function recordAutopilotFailure(
   const previous = entries.find((entry) =>
     String(entry.article?.link || entry.article?.title || '').trim() === key
   );
-  const failedAttempts = (previous?.failedAttempts || 0) + 1;
+  const countFailure = options.countFailure !== false;
+  const failedAttempts = (previous?.failedAttempts || 0) + (countFailure ? 1 : 0);
+  const deferredUntil = Number(options.deferMs) > 0
+    ? new Date(Date.parse(now) + Number(options.deferMs)).toISOString()
+    : undefined;
   const next: AutopilotRetryEntry = {
     article: { ...article },
     failedAttempts,
@@ -48,7 +56,8 @@ export function recordAutopilotFailure(
     firstFailedAt: previous?.firstFailedAt || now,
     lastFailedAt: now,
     ...(jobId ? { lastFailedJobId: jobId, retryPayloadJobId: jobId } : previous?.lastFailedJobId ? { lastFailedJobId: previous.lastFailedJobId } : {}),
-    ...(!jobId && previous?.retryPayloadJobId ? { retryPayloadJobId: previous.retryPayloadJobId } : {})
+    ...(!jobId && previous?.retryPayloadJobId ? { retryPayloadJobId: previous.retryPayloadJobId } : {}),
+    ...(deferredUntil ? { deferredUntil } : previous?.deferredUntil ? { deferredUntil: previous.deferredUntil } : {})
   };
 
   return [next, ...entries.filter((entry) =>
@@ -97,6 +106,20 @@ export function isAutopilotRetryPending(
   return entry.status === 'pending' && !isAutopilotRetryExhausted(entry);
 }
 
+export function isAutopilotRetryDue(
+  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'deferredUntil'>,
+  now = Date.now()
+): boolean {
+  if (!isAutopilotRetryPending(entry)) return false;
+  if (!entry.deferredUntil) return true;
+  const deferredAt = Date.parse(entry.deferredUntil);
+  return !Number.isFinite(deferredAt) || deferredAt <= now;
+}
+
+export function isTransientAutopilotProviderError(error: string): boolean {
+  return /HTTP\s*(?:403|408|425|429|5\d\d)|timeout|timed?\s*out|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|network error|generator AI nie zwrócił poprawnego scenariusza|provider.*(?:unavailable|overload|rate.?limit)/iu.test(String(error || ''));
+}
+
 /**
  * Normalize persisted retry entries so stale `pending` rows over the finite cap
  * cannot become retryable after a deploy or restart.
@@ -121,7 +144,7 @@ export function normalizeAutopilotRetryQueue(
 export function getNextPendingAutopilotRetry(
   entries: AutopilotRetryEntry[]
 ): AutopilotRetryEntry | null {
-  return entries.find(isAutopilotRetryPending) || null;
+  return entries.find((entry) => isAutopilotRetryDue(entry)) || null;
 }
 
 export function resolveAutopilotRetry(

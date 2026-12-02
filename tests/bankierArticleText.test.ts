@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildBankierSourceEvidenceText, extractBankierArticleText, fetchBankierArticleText, readResponseTextLimited } from '../src/server/bankierArticleText';
+import { buildBankierSourceEvidenceText, extractBankierArticleText, extractBankierRssArticleText, fetchBankierArticleText, readResponseTextLimited } from '../src/server/bankierArticleText';
 
 const articleBody = [
   'Szef BlackRock przedstawił ocenę inwestycji w infrastrukturę sztucznej inteligencji.',
@@ -9,6 +9,11 @@ const articleBody = [
   'Materiał opisuje także wyzwania związane z dostępnością energii oraz tempem rozbudowy infrastruktury.',
   'Tekst podkreśla, że inwestycje obejmują długi łańcuch dostaw i wiele różnych przedsiębiorstw.'
 ].join(' ');
+
+const rssFullText = extractBankierRssArticleText('<p>' + articleBody + '</p>');
+assert.equal(rssFullText?.source, 'rss-content');
+assert.equal(rssFullText?.text, articleBody);
+assert.equal(extractBankierRssArticleText('Krótki opis RSS'), null);
 
 const jsonLd = extractBankierArticleText(
   '<html><head><meta name="description" content="Krótki opis RSS.">' +
