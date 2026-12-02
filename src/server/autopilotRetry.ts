@@ -106,6 +106,15 @@ export function isAutopilotRetryPending(
   return entry.status === 'pending' && !isAutopilotRetryExhausted(entry);
 }
 
+export function isAutopilotRetryDeferred(
+  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'deferredUntil'>,
+  now = Date.now()
+): boolean {
+  if (!isAutopilotRetryPending(entry) || !entry.deferredUntil) return false;
+  const deferredAt = Date.parse(entry.deferredUntil);
+  return Number.isFinite(deferredAt) && deferredAt > now;
+}
+
 export function isAutopilotRetryDue(
   entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'deferredUntil'>,
   now = Date.now()
