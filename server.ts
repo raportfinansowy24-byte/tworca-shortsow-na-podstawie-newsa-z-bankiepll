@@ -87,6 +87,7 @@ import { selectRelevantArticleVisualEntities, toRequiredVisualEntityChecks } fro
 import { buildStockClipSamplingFilter, isTrustedStockVideoDownloadUrl, stockClipSamplingFrameCountIsSufficient } from './src/server/stockClipSampling';
 import { cleanStockSearchQuery, scoreStockCandidateSoftAvoidance } from './src/server/stockCandidatePolicy';
 import { buildSourceEvidenceVisual, fillMissingSourceEvidence, resolveStockWithEvidenceFallback, resolveStockWithVerifiedEvidenceFallback } from './src/server/sourceEvidenceVisual';
+import { fetchBankierArticleText } from './src/server/bankierArticleText';
 import { findLegacyFailedAutopilotArticleUrl, getNextPendingAutopilotRetry, isAutopilotRetryExhausted, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
 import { GEMINI_PRIMARY_MODEL, getGeminiApiKeys, getRotatedGeminiApiKeys, getGeminiFallbackModels, withGeminiModelFallback } from './src/server/modelRouting';
 import { fetchOfferCatalogCategory, resolveOfferCatalogSourceBase } from './src/server/offerCatalogFetch';
@@ -5434,6 +5435,7 @@ async function generateSmartOrGeminiViralScript({
     articleContext,
     bankierArticle?.title,
     bankierArticle?.description,
+    bankierArticle?.articleText,
     bankierArticle?.category
   ].filter((part) => typeof part === 'string' && part.trim()).join('\n');
   const requireNewsPexels = requirePexelsClips || Boolean(bankierArticle || (articleContext && articleContext.trim()));
@@ -5476,6 +5478,7 @@ async function generateSmartOrGeminiViralScript({
 Tytuł artykułu: "${bankierArticle.title || cleanTopic}"
 Kategoria rynkowa: ${bankierArticle.category || niche}
 Podsumowanie / Fakty: "${bankierArticle.description || bankierArticle.summary || ''}"
+Pełna treść artykułu do weryfikacji faktów: ${String(bankierArticle.articleText || '').slice(0, 14000)}
 ${bankierArticle.keyTakeaway ? `Kluczowy wniosek analityczny: "${bankierArticle.keyTakeaway}"` : ''}
 ${bankierArticle.suggestedHook ? `Sugerowany kierunek hooka: "${bankierArticle.suggestedHook}"` : ''}
 ${Array.isArray(bankierArticle.suggestedSearchKeywords) && bankierArticle.suggestedSearchKeywords.length > 0 ? `Sugerowane ujęcia wizualne: ${bankierArticle.suggestedSearchKeywords.join(', ')}` : ''}
@@ -8906,9 +8909,15 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
     pipelineStage = 'storyboard_generation';
     await persistAutopilotPreflight('queued');
 
-    const articleContext = `Tytuł artykułu z Bankier.pl: "${candidate.title}"\nPodsumowanie i treść: ${candidate.description}\nKategoria: ${candidate.category}`;
+    // RSS descriptions are only short teasers, not adequate evidence for eight factual scenes.
+    // Fetch the canonical Bankier article before spending tokens on storyboard generation.
+    const articleSource = await fetchBankierArticleText(String(candidate.link || ''));
+    candidate = { ...candidate, articleText: articleSource.text, articleTextSource: articleSource.source };
+    selectedCandidate = candidate;
+    console.info('[Bankier Article] Pobrano pełną treść artykułu: source=' + articleSource.source + ' chars=' + articleSource.characterCount + '.');
+    const articleContext = `Tytuł artykułu z Bankier.pl: "${candidate.title}"\nPodsumowanie RSS: ${candidate.description || candidate.summary || ''}\nKategoria: ${candidate.category}\nPełna treść artykułu do weryfikacji faktów:\n${articleSource.text}`;
 
-    // 3. Autonomiczna synteza viralowa przez Gemini 4 Hydrogen
+    // 3. Autonomiczna synteza viralowa przez skonfigurowany model Gemini
     const scriptRequest = {
       topic: candidate.title,
       niche: schedulerState.niche || 'Finanse & Biznes',
@@ -8991,7 +9000,7 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
       requireUniquePexelsIds: true,
       requireCaptionAlignment: true,
       requireSourceEvidence: true,
-      sourceText: [candidate.title, candidate.description, candidate.summary].filter(Boolean).join('\n'),
+      sourceText: [candidate.title, candidate.description, candidate.summary, candidate.articleText].filter(Boolean).join('\n'),
       maxNarrationWordsExcludingLast: 32,
       maxWordsPerScene: (index: number) => index < 4 ? 5 : index < 7 ? 6 : 9
     };
