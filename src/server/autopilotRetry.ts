@@ -116,6 +116,16 @@ export function isAutopilotRetryDue(
   return !Number.isFinite(deferredAt) || deferredAt <= now;
 }
 
+/** Return the active provider cooldown deadline, if this retry is still deferred. */
+export function getAutopilotRetryDeferredUntil(
+  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'deferredUntil'>,
+  now = Date.now()
+): string | null {
+  if (!isAutopilotRetryPending(entry) || !entry.deferredUntil) return null;
+  const deferredAt = Date.parse(entry.deferredUntil);
+  return Number.isFinite(deferredAt) && deferredAt > now ? entry.deferredUntil : null;
+}
+
 export function isTransientAutopilotProviderError(error: string): boolean {
   return /HTTP\s*(?:403|408|425|429|5\d\d)|timeout|timed?\s*out|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|network error|generator AI nie zwrócił poprawnego scenariusza|provider.*(?:unavailable|overload|rate.?limit)/iu.test(String(error || ''));
 }
