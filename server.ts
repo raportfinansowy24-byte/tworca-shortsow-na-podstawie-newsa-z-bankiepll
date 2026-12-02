@@ -8417,6 +8417,9 @@ async function selectMostViralBankierArticle(
     !deferredArticleLinks.has(String(article.link || '').trim())
   );
   if (eligibleArticles.length === 0) {
+    if (deferredArticleLinks.size > 0) {
+      throw new Error('Dostępne artykuły są czasowo wstrzymane z powodu błędu dostawcy. Ponowienie nastąpi po zakończeniu cooldownu; nie zużywam limitu prób.');
+    }
     throw new Error('Wszystkie dostępne artykuły wyczerpały limit nieudanych przebiegów. Nie uruchamiam kolejnych prób.');
   }
   // Recycle successfully processed news only when all other eligible news have been used.
