@@ -87,7 +87,7 @@ import { selectRelevantArticleVisualEntities, toRequiredVisualEntityChecks } fro
 import { buildStockClipSamplingFilter, isTrustedStockVideoDownloadUrl, stockClipSamplingFrameCountIsSufficient } from './src/server/stockClipSampling';
 import { cleanStockSearchQuery, scoreStockCandidateSoftAvoidance } from './src/server/stockCandidatePolicy';
 import { buildSourceEvidenceVisual, fillMissingSourceEvidence, resolveStockWithEvidenceFallback, resolveStockWithVerifiedEvidenceFallback } from './src/server/sourceEvidenceVisual';
-import { findLegacyFailedAutopilotArticleUrl, getNextPendingAutopilotRetry, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, recordAutopilotFailure, reactivateExhaustedAutopilotRetries, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
+import { findLegacyFailedAutopilotArticleUrl, getNextPendingAutopilotRetry, isAutopilotRetryExhausted, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
 import { GEMINI_PRIMARY_MODEL, getGeminiApiKeys, getRotatedGeminiApiKeys, getGeminiFallbackModels, withGeminiModelFallback } from './src/server/modelRouting';
 import { fetchOfferCatalogCategory, resolveOfferCatalogSourceBase } from './src/server/offerCatalogFetch';
 import { GEMINI_NARRATION_REVISION_BUDGET_MS, GEMINI_REQUEST_BUDGET_MS, getGeminiHttpOptions, getGeminiRemainingBudgetMs } from './src/server/geminiRequestPolicy';
@@ -8387,9 +8387,20 @@ async function selectMostViralBankierArticle(
   }
   if (offerCatalogSnapshot.status === 'loading') await refreshOfferCatalogSnapshot();
 
-  // Filter out articles already processed if possible
-  const pool = articles.filter(a => !schedulerState.processedUrls.includes(a.link));
-  const candidatePoolRaw = (pool.length > 0 ? pool : articles).slice(0, 12);
+  // Never resurface articles that have exhausted the finite retry budget.
+  const exhaustedArticleLinks = new Set((schedulerState.retryQueue || [])
+    .filter(isAutopilotRetryExhausted)
+    .map((entry) => String(entry.article?.link || '').trim())
+    .filter(Boolean));
+  const eligibleArticles = articles.filter((article) =>
+    !exhaustedArticleLinks.has(String(article.link || '').trim())
+  );
+  if (eligibleArticles.length === 0) {
+    throw new Error('Wszystkie dostępne artykuły wyczerpały limit nieudanych przebiegów. Nie uruchamiam kolejnych prób.');
+  }
+  // Recycle successfully processed news only when all other eligible news have been used.
+  const pool = eligibleArticles.filter(a => !schedulerState.processedUrls.includes(a.link));
+  const candidatePoolRaw = (pool.length > 0 ? pool : eligibleArticles).slice(0, 12);
   const articlesWithOfferMatches = candidatePoolRaw.map((article) => ({
     article,
     offerMatch: getNewsOfferMatch(article)
@@ -8605,26 +8616,18 @@ function loadSchedulerStateFromDisk() {
       const parsed = JSON.parse(raw);
       const hasCurrentToggleVersion = parsed.schedulerControlVersion === SCHEDULER_CONTROL_VERSION;
       const storedRetryQueue: AutopilotRetryEntry[] = Array.isArray(parsed.retryQueue) ? parsed.retryQueue : [];
-      const reactivatedRetryLinks = storedRetryQueue
-        .filter((entry) => entry.status === 'exhausted')
-        .map((entry) => String(entry.article?.link || '').trim())
-        .filter(Boolean);
+      const normalizedRetryQueue = normalizeAutopilotRetryQueue(storedRetryQueue);
+      const retryQueueWasNormalized = JSON.stringify(normalizedRetryQueue) !== JSON.stringify(storedRetryQueue);
       schedulerState = {
         ...DEFAULT_SCHEDULER_STATE,
         ...parsed,
         // Old persisted `enabled: true` values must not start a schedule during this migration.
         schedulerControlVersion: SCHEDULER_CONTROL_VERSION,
         enabled: hasCurrentToggleVersion && parsed.enabled === true,
-        retryQueue: reactivateExhaustedAutopilotRetries(storedRetryQueue),
+        retryQueue: normalizedRetryQueue,
         lastRunStatus: parsed.lastRunStatus === 'running' ? 'idle' : (parsed.lastRunStatus || 'idle')
       };
-      if (reactivatedRetryLinks.length > 0) {
-        const reactivated = new Set(reactivatedRetryLinks);
-        schedulerState.processedUrls = (Array.isArray(schedulerState.processedUrls) ? schedulerState.processedUrls : [])
-          .filter((url) => !reactivated.has(url));
-        console.warn('[Autopilot Retry] Migracja bezlimitowych poprawek: przywrócono ' + reactivatedRetryLinks.length + ' wcześniej wyczerpanych wpisów do kolejki.');
-      }
-      if (!hasCurrentToggleVersion || reactivatedRetryLinks.length > 0) saveSchedulerStateToDisk();
+      if (!hasCurrentToggleVersion || retryQueueWasNormalized) saveSchedulerStateToDisk();
       console.log(`✓ Wczytano stan harmonogramu 4x/dobę z dysku (Wykonań: ${schedulerState.runsCount}, Historia: ${schedulerState.history.length})`);
     }
   } catch (err) {
@@ -8868,7 +8871,11 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
     selectedRetryEntry = slotTrigger === 'test-render'
       ? null
       : requestedRetryArticleLink
-        ? (schedulerState.retryQueue || []).find((entry) => entry.status === 'pending' && entry.article.link === requestedRetryArticleLink) || null
+        ? (schedulerState.retryQueue || []).find((entry) =>
+            entry.status === 'pending' &&
+            entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES &&
+            entry.article.link === requestedRetryArticleLink
+          ) || null
         : getNextPendingAutopilotRetry(schedulerState.retryQueue || []);
     if (requestedRetryArticleLink && !selectedRetryEntry) {
       schedulerState.lastRunStatus = 'failed';
@@ -9403,7 +9410,11 @@ router.post('/autopilot/scheduler/retry-failed', async (req, res) => {
   await recoverLegacyFailedAutopilotArticle();
   const requestedLink = typeof req.body?.articleLink === 'string' ? req.body.articleLink.trim() : '';
   const pendingRetry = requestedLink
-    ? (schedulerState.retryQueue || []).find((entry) => entry.status === 'pending' && entry.article.link === requestedLink)
+    ? (schedulerState.retryQueue || []).find((entry) =>
+        entry.status === 'pending' &&
+        entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES &&
+        entry.article.link === requestedLink
+      )
     : getNextPendingAutopilotRetry(schedulerState.retryQueue || []);
   if (!pendingRetry) {
     return res.status(409).json({ success: false, error: requestedLink

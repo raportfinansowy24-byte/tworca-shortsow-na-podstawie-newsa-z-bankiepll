@@ -1,5 +1,7 @@
+import { MAX_AUTOPILOT_ARTICLE_FAILURES } from '../config/autopilotLimits';
+
+export { MAX_AUTOPILOT_ARTICLE_FAILURES };
 export const MAX_STORYBOARD_QA_REPAIR_ATTEMPTS = 3;
-export const MAX_AUTOPILOT_ARTICLE_FAILURES = 3;
 export const MAX_AUTOPILOT_RETRY_QUEUE_SIZE = 50;
 
 export interface RetryableAutopilotArticle {
@@ -81,21 +83,45 @@ export function findLegacyFailedAutopilotArticleUrl(
   return alreadyCompleted ? null : candidateLink;
 }
 
+export function isAutopilotRetryExhausted(
+  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts'>
+): boolean {
+  return entry.status === 'exhausted' ||
+    !Number.isFinite(entry.failedAttempts) ||
+    entry.failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES;
+}
+
+export function isAutopilotRetryPending(
+  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts'>
+): boolean {
+  return entry.status === 'pending' && !isAutopilotRetryExhausted(entry);
+}
+
 /**
- * Reactivate queue entries persisted by the former finite retry policy.
- * Preserve failure counters and diagnostics; only clear the exhausted state.
+ * Normalize persisted retry entries so stale `pending` rows over the finite cap
+ * cannot become retryable after a deploy or restart.
  */
-export function reactivateExhaustedAutopilotRetries(
+export function normalizeAutopilotRetryQueue(
   entries: AutopilotRetryEntry[]
 ): AutopilotRetryEntry[] {
-  // Exhausted articles stay terminal across process restarts.
-  return entries;
+  return entries.map((entry) => {
+    const failedAttempts = Number.isFinite(entry.failedAttempts)
+      ? Math.max(0, Math.floor(entry.failedAttempts))
+      : MAX_AUTOPILOT_ARTICLE_FAILURES;
+    return {
+      ...entry,
+      failedAttempts,
+      status: entry.status === 'exhausted' || failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES
+        ? 'exhausted'
+        : 'pending'
+    };
+  });
 }
 
 export function getNextPendingAutopilotRetry(
   entries: AutopilotRetryEntry[]
 ): AutopilotRetryEntry | null {
-  return entries.find((entry) => entry.status === 'pending') || null;
+  return entries.find(isAutopilotRetryPending) || null;
 }
 
 export function resolveAutopilotRetry(

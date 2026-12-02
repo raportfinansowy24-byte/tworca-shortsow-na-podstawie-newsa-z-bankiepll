@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {
   getNextPendingAutopilotRetry,
   MAX_AUTOPILOT_ARTICLE_FAILURES,
-  reactivateExhaustedAutopilotRetries,
+  isAutopilotRetryExhausted,
+  normalizeAutopilotRetryQueue,
   findLegacyFailedAutopilotArticleUrl,
   isCompatibleNarrationRetryCache,
   recordAutopilotFailure,
@@ -178,10 +179,16 @@ assert.equal(queue[0].status, 'exhausted', 'artykuł zostaje trwale wyłączony 
 assert.equal(getNextPendingAutopilotRetry(queue), null, 'wyczerpany artykuł nie wraca do kolejki automatycznych ponowień');
 
 const legacyExhaustedEntry = { ...queue[0], status: 'exhausted' as const, failedAttempts: 27 };
-const migratedLegacyQueue = reactivateExhaustedAutopilotRetries([legacyExhaustedEntry]);
+const migratedLegacyQueue = normalizeAutopilotRetryQueue([legacyExhaustedEntry]);
 assert.equal(migratedLegacyQueue[0].status, 'exhausted', 'wyczerpany wpis pozostaje wyłączony również po restarcie');
 assert.equal(migratedLegacyQueue[0].failedAttempts, 27, 'migracja zachowuje licznik prób');
 assert.equal(getNextPendingAutopilotRetry(migratedLegacyQueue), null, 'restart nie reaktywuje wyczerpanego artykułu');
+
+const stalePendingEntry = { ...legacyExhaustedEntry, status: 'pending' as const, failedAttempts: 4 };
+const normalizedStaleEntry = normalizeAutopilotRetryQueue([stalePendingEntry])[0];
+assert.equal(normalizedStaleEntry.status, 'exhausted', 'stary wpis pending ponad limitem staje się terminalny');
+assert.equal(isAutopilotRetryExhausted(normalizedStaleEntry), true);
+assert.equal(getNextPendingAutopilotRetry([stalePendingEntry]), null, 'licznik ponad limitem blokuje retry nawet przed normalizacją');
 
 queue = resolveAutopilotRetry(queue, article.link);
 assert.equal(queue.length, 0, 'udany render usuwa artykuł z kolejki ponowień');
