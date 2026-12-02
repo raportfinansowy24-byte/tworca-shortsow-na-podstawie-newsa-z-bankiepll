@@ -34,7 +34,7 @@ function cleanArticleHtml(value: string): string {
   return decodeHtmlEntities(
     value
       .replace(/<!--[\s\S]*?-->/g, ' ')
-      .replace(/<(script|style|noscript|svg|iframe|nav|header|footer|aside|form|button)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
+      .replace(/<(script|style|noscript|svg|iframe|nav|header|footer|aside|form|button|h1)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<\/(?:p|div|section|h[1-6]|li|article)\s*>/gi, '\n')
       .replace(/<[^>]+>/g, ' ')
