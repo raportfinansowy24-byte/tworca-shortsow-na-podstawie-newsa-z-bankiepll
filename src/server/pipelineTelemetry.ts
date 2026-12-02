@@ -79,7 +79,7 @@ function getClient(): SupabaseClient | null {
 
 function warnError(operation: string, error: { message?: string; code?: string } | null): void {
   if (!error) return;
-  console.warn(`[Pipeline telemetry] ${operation} failed (${error.code || 'api'}): ${error.message || 'unknown error'}`);
+  console.warn(`[Pipeline telemetry] ${operation} failed (${error.code || 'api'}): ${sanitizePipelineTelemetryMessage(error.message || 'unknown error', 300)}`);
 }
 
 export type AutopilotPreflightStage =
@@ -209,10 +209,14 @@ export async function recordHookVariants(runId: string, variants: HookVariantRec
 }
 
 export async function updatePipelineRunStatus(runId: string, status: PipelineRunRecord['status'], jobId?: string, extra: Record<string, unknown> = {}): Promise<void> {
-  const supabase = getClient();
-  if (!supabase) return;
-  const { error } = await supabase.from('short_pipeline_runs').update({ status, job_id: jobId || null, ...extra, updated_at: new Date().toISOString() }).eq('id', runId);
-  warnError('updatePipelineRunStatus', error);
+  try {
+    const supabase = getClient();
+    if (!supabase) return;
+    const { error } = await supabase.from('short_pipeline_runs').update({ status, job_id: jobId || null, ...extra, updated_at: new Date().toISOString() }).eq('id', runId);
+    warnError('updatePipelineRunStatus', error);
+  } catch (error) {
+    console.warn('[Pipeline telemetry] updatePipelineRunStatus threw:', sanitizePipelineTelemetryMessage(error instanceof Error ? error.message : error, 300));
+  }
 }
 
 export type QaRepairTelemetryEventType =
