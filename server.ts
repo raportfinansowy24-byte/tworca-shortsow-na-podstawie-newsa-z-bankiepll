@@ -87,8 +87,8 @@ import { selectRelevantArticleVisualEntities, toRequiredVisualEntityChecks } fro
 import { buildStockClipSamplingFilter, isTrustedStockVideoDownloadUrl, stockClipSamplingFrameCountIsSufficient } from './src/server/stockClipSampling';
 import { cleanStockSearchQuery, scoreStockCandidateSoftAvoidance } from './src/server/stockCandidatePolicy';
 import { buildSourceEvidenceVisual, fillMissingSourceEvidence, resolveStockWithEvidenceFallback, resolveStockWithVerifiedEvidenceFallback } from './src/server/sourceEvidenceVisual';
-import { buildBankierSourceEvidenceText, fetchBankierArticleText } from './src/server/bankierArticleText';
-import { findLegacyFailedAutopilotArticleUrl, getNextPendingAutopilotRetry, isAutopilotRetryExhausted, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
+import { buildBankierSourceEvidenceText, extractBankierRssArticleText, fetchBankierArticleText } from './src/server/bankierArticleText';
+import { findLegacyFailedAutopilotArticleUrl, getNextPendingAutopilotRetry, isAutopilotRetryDue, isAutopilotRetryExhausted, isTransientAutopilotProviderError, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
 import { GEMINI_PRIMARY_MODEL, getGeminiApiKeys, getRotatedGeminiApiKeys, getGeminiFallbackModels, withGeminiModelFallback } from './src/server/modelRouting';
 import { fetchOfferCatalogCategory, resolveOfferCatalogSourceBase } from './src/server/offerCatalogFetch';
 import { GEMINI_NARRATION_REVISION_BUDGET_MS, GEMINI_REQUEST_BUDGET_MS, getGeminiHttpOptions, getGeminiRemainingBudgetMs } from './src/server/geminiRequestPolicy';
@@ -7860,11 +7860,14 @@ async function fetchBankierArticlesInternal(category = 'wiadomosci', forceRefres
       const titleMatch = itemXml.match(/<title>(?:<!\[CDATA\[(.*?)\]\]>|(.*?))<\/title>/s);
       const linkMatch = itemXml.match(/<link>(?:<!\[CDATA\[(.*?)\]\]>|(.*?))<\/link>/s);
       const descMatch = itemXml.match(/<description>(?:<!\[CDATA\[(.*?)\]\]>|(.*?))<\/description>/s);
+      const contentMatch = itemXml.match(/<(?:content:encoded|encoded)>(?:<!\[CDATA\[([\s\S]*?)\]\]>|([\s\S]*?))<\/(?:content:encoded|encoded)>/i);
       const pubDateMatch = itemXml.match(/<pubDate>(?:<!\[CDATA\[(.*?)\]\]>|(.*?))<\/pubDate>/s);
 
       let rawTitle = (titleMatch ? (titleMatch[1] || titleMatch[2]) : '').trim();
       let link = (linkMatch ? (linkMatch[1] || linkMatch[2]) : '').trim();
       let rawDesc = (descMatch ? (descMatch[1] || descMatch[2]) : '').trim();
+      const rawContent = (contentMatch ? (contentMatch[1] || contentMatch[2]) : '').trim();
+      const syndicatedArticleText = extractBankierRssArticleText(rawContent);
       let pubDate = (pubDateMatch ? (pubDateMatch[1] || pubDateMatch[2]) : '').trim();
 
       const imgMatch = rawDesc.match(/<img[^>]+src=["']([^"']+)["']/i);
@@ -7879,6 +7882,7 @@ async function fetchBankierArticlesInternal(category = 'wiadomosci', forceRefres
         title,
         link: cleanLink || link,
         description,
+        ...(syndicatedArticleText ? { articleText: syndicatedArticleText.text, articleTextSource: 'rss-content' } : {}),
         imageUrl,
         pubDate,
         formattedDate: formatPolishRelativeDate(pubDate),
@@ -8404,8 +8408,13 @@ async function selectMostViralBankierArticle(
     .filter(isAutopilotRetryExhausted)
     .map((entry) => String(entry.article?.link || '').trim())
     .filter(Boolean));
+  const deferredArticleLinks = new Set((schedulerState.retryQueue || [])
+    .filter((entry) => entry.status === 'pending' && !isAutopilotRetryDue(entry))
+    .map((entry) => String(entry.article?.link || '').trim())
+    .filter(Boolean));
   const eligibleArticles = articles.filter((article) =>
-    !exhaustedArticleLinks.has(String(article.link || '').trim())
+    !exhaustedArticleLinks.has(String(article.link || '').trim()) &&
+    !deferredArticleLinks.has(String(article.link || '').trim())
   );
   if (eligibleArticles.length === 0) {
     throw new Error('Wszystkie dostępne artykuły wyczerpały limit nieudanych przebiegów. Nie uruchamiam kolejnych prób.');
@@ -8717,7 +8726,8 @@ function queueFailedAutopilotArticle(
     summary: String(article.summary || '').slice(0, 6000),
     category: String(article.category || 'Wiadomości').slice(0, 200),
     ...(article.pubDate ? { pubDate: String(article.pubDate) } : {}),
-    ...(article.imageUrl ? { imageUrl: String(article.imageUrl) } : {})
+    ...(article.imageUrl ? { imageUrl: String(article.imageUrl) } : {}),
+    ...(typeof article.articleText === 'string' && article.articleText.length >= 400 ? { articleText: article.articleText.slice(0, 18000), articleTextSource: 'rss-content' as const } : {})
   };
   if (!retryArticle.link) {
     console.warn('[Autopilot Retry] Nie dodaję do kolejki — artykuł nie ma stabilnego adresu URL.');
@@ -8731,7 +8741,11 @@ function queueFailedAutopilotArticle(
     retryArticle,
     error,
     retryPayloadJobId,
-    now
+    now,
+    {
+      countFailure: !isTransientAutopilotProviderError(error),
+      deferMs: isTransientAutopilotProviderError(error) ? 6 * 60 * 60 * 1000 : 0
+    }
   );
   const entry = schedulerState.retryQueue.find((item) => item.article.link === retryArticle.link);
   schedulerState.lastRunTime = now;
@@ -8884,8 +8898,7 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
       ? null
       : requestedRetryArticleLink
         ? (schedulerState.retryQueue || []).find((entry) =>
-            entry.status === 'pending' &&
-            entry.failedAttempts < MAX_AUTOPILOT_ARTICLE_FAILURES &&
+            isAutopilotRetryDue(entry) &&
             entry.article.link === requestedRetryArticleLink
           ) || null
         : getNextPendingAutopilotRetry(schedulerState.retryQueue || []);
@@ -8920,7 +8933,8 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
 
     // RSS descriptions are only short teasers, not adequate evidence for eight factual scenes.
     // Fetch the canonical Bankier article before spending tokens on storyboard generation.
-    const articleSource = await fetchBankierArticleText(String(candidate.link || ''));
+    const rssArticleSource = extractBankierRssArticleText(String(candidate.articleText || ''));
+    const articleSource = rssArticleSource || await fetchBankierArticleText(String(candidate.link || ''));
     candidate = { ...candidate, articleText: articleSource.text, articleTextSource: articleSource.source };
     selectedCandidate = candidate;
     console.info('[Bankier Article] Pobrano pełną treść artykułu: source=' + articleSource.source + ' chars=' + articleSource.characterCount + '.');
