@@ -106,6 +106,15 @@ export function isAutopilotRetryPending(
   return entry.status === 'pending' && !isAutopilotRetryExhausted(entry);
 }
 
+export function isAutopilotRetryDeferred(
+  entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'deferredUntil'>,
+  now = Date.now()
+): boolean {
+  if (!isAutopilotRetryPending(entry) || !entry.deferredUntil) return false;
+  const deferredAt = Date.parse(entry.deferredUntil);
+  return Number.isFinite(deferredAt) && deferredAt > now;
+}
+
 export function isAutopilotRetryDue(
   entry: Pick<AutopilotRetryEntry, 'status' | 'failedAttempts' | 'deferredUntil'>,
   now = Date.now()
@@ -145,6 +154,18 @@ export function getNextPendingAutopilotRetry(
   entries: AutopilotRetryEntry[]
 ): AutopilotRetryEntry | null {
   return entries.find((entry) => isAutopilotRetryDue(entry)) || null;
+}
+
+export function findDueAutopilotRetry(
+  entries: AutopilotRetryEntry[],
+  articleLink: string,
+  now = Date.now()
+): AutopilotRetryEntry | null {
+  const key = String(articleLink || '').trim();
+  if (!key) return null;
+  return entries.find((entry) =>
+    String(entry.article?.link || '').trim() === key && isAutopilotRetryDue(entry, now)
+  ) || null;
 }
 
 export function resolveAutopilotRetry(
