@@ -4,6 +4,24 @@ export interface BankierArticleText {
   characterCount: number;
 }
 
+export interface BankierArticleSourceFields {
+  title?: string | null;
+  description?: string | null;
+  summary?: string | null;
+  articleText?: string | null;
+}
+
+/**
+ * Canonical evidence corpus passed to both storyboard QA and render preflight.
+ * Keep every source fragment, especially the fetched article body, identical
+ * across the two gates so an accepted quote cannot disappear before rendering.
+ */
+export function buildBankierSourceEvidenceText(article: BankierArticleSourceFields): string {
+  return [article.title, article.description, article.summary, article.articleText]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .join('\n');
+}
+
 const MIN_ARTICLE_TEXT_LENGTH = 400;
 const MAX_ARTICLE_HTML_BYTES = 3_000_000;
 const MAX_ARTICLE_TEXT_LENGTH = 18_000;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { extractBankierArticleText, fetchBankierArticleText, readResponseTextLimited } from '../src/server/bankierArticleText';
+import { buildBankierSourceEvidenceText, extractBankierArticleText, fetchBankierArticleText, readResponseTextLimited } from '../src/server/bankierArticleText';
 
 const articleBody = [
   'Szef BlackRock przedstawił ocenę inwestycji w infrastrukturę sztucznej inteligencji.',
@@ -19,6 +19,19 @@ const jsonLd = extractBankierArticleText(
 assert.equal(jsonLd?.source, 'json-ld');
 assert.equal(jsonLd?.text, articleBody);
 assert.ok((jsonLd?.characterCount || 0) >= 400);
+
+const renderEvidenceText = buildBankierSourceEvidenceText({
+  title: 'BlackRock',
+  description: 'Krótki opis z RSS.',
+  articleText: articleBody
+});
+assert.ok(renderEvidenceText.includes(articleBody), 'render preflight corpus must retain the full fetched article');
+assert.ok(renderEvidenceText.includes('Krótki opis z RSS.'));
+assert.equal(
+  buildBankierSourceEvidenceText({ title: 'Tytuł', articleText: '  ' }),
+  'Tytuł',
+  'empty article text must not add blank evidence entries'
+);
 const encodedArticle = articleBody + ' W tekście zachowano dosłowny zapis &amp;lt;literal&amp;gt; oraz encję &amp;amp;.' .repeat(4);
 const decodedOnce = extractBankierArticleText(
   '<html><script type="application/ld+json">' +

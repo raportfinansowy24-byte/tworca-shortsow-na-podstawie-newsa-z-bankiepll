@@ -87,7 +87,7 @@ import { selectRelevantArticleVisualEntities, toRequiredVisualEntityChecks } fro
 import { buildStockClipSamplingFilter, isTrustedStockVideoDownloadUrl, stockClipSamplingFrameCountIsSufficient } from './src/server/stockClipSampling';
 import { cleanStockSearchQuery, scoreStockCandidateSoftAvoidance } from './src/server/stockCandidatePolicy';
 import { buildSourceEvidenceVisual, fillMissingSourceEvidence, resolveStockWithEvidenceFallback, resolveStockWithVerifiedEvidenceFallback } from './src/server/sourceEvidenceVisual';
-import { fetchBankierArticleText } from './src/server/bankierArticleText';
+import { buildBankierSourceEvidenceText, fetchBankierArticleText } from './src/server/bankierArticleText';
 import { findLegacyFailedAutopilotArticleUrl, getNextPendingAutopilotRetry, isAutopilotRetryExhausted, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
 import { GEMINI_PRIMARY_MODEL, getGeminiApiKeys, getRotatedGeminiApiKeys, getGeminiFallbackModels, withGeminiModelFallback } from './src/server/modelRouting';
 import { fetchOfferCatalogCategory, resolveOfferCatalogSourceBase } from './src/server/offerCatalogFetch';
@@ -1812,10 +1812,14 @@ async function createTelegramRevisionJob(parentJobId: string, feedback: string):
   const topic = parent.articleTitle || parent.title || parent.approvalTitle || 'Short z Bankier.pl';
   const category = parent.articleCategory || String(metadata.niche || 'Finanse & Biznes');
   const articleDescription = String(metadata.articleDescription || '');
-  const articleContext = String(metadata.articleContext || `Tytuł: ${topic}\nPodsumowanie: ${articleDescription}`);
+  const articleText = String(metadata.articleText || '');
+  const articleContext = articleText
+    ? `Tytuł: ${topic}\nPodsumowanie RSS: ${articleDescription}\nPełna treść artykułu do weryfikacji faktów:\n${articleText}`
+    : String(metadata.articleContext || `Tytuł: ${topic}\nPodsumowanie: ${articleDescription}`);
   const bankierArticle = {
     title: parent.articleTitle || topic,
     description: articleDescription,
+    articleText,
     category: parent.articleCategory || 'Wiadomości',
     link: parent.articleUrl || ''
   };
@@ -1843,7 +1847,12 @@ async function createTelegramRevisionJob(parentJobId: string, feedback: string):
     expectedSceneCount: FINANCE_SHORT_SCENE_COUNT,
     requireAllQaPass: true,
     requireSourceEvidence: Boolean(articleContext),
-    sourceArticleText: articleContext || undefined,
+    sourceArticleText: buildBankierSourceEvidenceText({
+      title: parent.articleTitle || topic,
+      description: articleDescription,
+      articleText,
+      summary: articleContext
+    }) || undefined,
     requireBrandedCta: true,
     source: 'telegram-revision',
     requestId: jobId,
@@ -9000,7 +9009,7 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
       requireUniquePexelsIds: true,
       requireCaptionAlignment: true,
       requireSourceEvidence: true,
-      sourceText: [candidate.title, candidate.description, candidate.summary, candidate.articleText].filter(Boolean).join('\n'),
+      sourceText: buildBankierSourceEvidenceText(candidate),
       maxNarrationWordsExcludingLast: 32,
       maxWordsPerScene: (index: number) => index < 4 ? 5 : index < 7 ? 6 : 9
     };
@@ -9077,6 +9086,7 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
           scenes: scriptData.scenes,
           requestId: jobId,
           source: isOneOffTest ? 'test-render' : 'scheduler',
+          sourceArticleText: buildBankierSourceEvidenceText(candidate),
           telegramApproval: !isOneOffTest,
           reuseNarrationCacheJobId: retrySnapshot.payload.reuseNarrationCacheJobId || selectedRetryEntry?.retryPayloadJobId,
           retrySourcePayloadJobId: selectedRetryEntry?.retryPayloadJobId
@@ -9086,7 +9096,7 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
           expectedSceneCount: FINANCE_SHORT_SCENE_COUNT,
           requireAllQaPass: true,
           requireSourceEvidence: true,
-          sourceArticleText: [candidate.title, candidate.description, candidate.summary].filter(Boolean).join('\n'),
+          sourceArticleText: buildBankierSourceEvidenceText(candidate),
           requireBrandedCta: true,
           qaRepairArticle: candidate,
           source: isOneOffTest ? 'test-render' : 'scheduler',
@@ -9128,6 +9138,7 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
       shortMetadata: {
         articleDescription: String(candidate.description || '').slice(0, 6000),
         articleContext: articleContext.slice(0, 6000),
+        articleText: String(candidate.articleText || '').slice(0, 18000),
         niche: String(schedulerState.niche || 'Finanse & Biznes').slice(0, 300),
         language: 'Polski',
         tts: true,
