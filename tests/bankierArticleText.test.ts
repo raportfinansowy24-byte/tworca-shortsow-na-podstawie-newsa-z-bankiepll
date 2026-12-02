@@ -19,11 +19,14 @@ const jsonLd = extractBankierArticleText(
 assert.equal(jsonLd?.source, 'json-ld');
 assert.equal(jsonLd?.text, articleBody);
 assert.ok((jsonLd?.characterCount || 0) >= 400);
-assert.equal(
-  extractBankierArticleText('<html><article><p>&amp;lt;not markup&amp;gt; and &amp;amp; value</p></article></html>'),
-  null,
-  'a short encoded paragraph is not a full article'
+const encodedArticle = articleBody + ' W tekście zachowano dosłowny zapis &amp;lt;literal&amp;gt; oraz encję &amp;amp;.' .repeat(4);
+const decodedOnce = extractBankierArticleText(
+  '<html><script type="application/ld+json">' +
+  JSON.stringify({ '@type': 'NewsArticle', articleBody: encodedArticle }) +
+  '</script></html>'
 );
+assert.ok(decodedOnce?.text.includes('&lt;literal&gt;'));
+assert.ok(!decodedOnce?.text.includes('<literal>'), 'HTML entities must not be decoded twice');
 
 const paragraphBreak = articleBody.indexOf(' ', 250);
 const articleHtml = extractBankierArticleText(
