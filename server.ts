@@ -68,7 +68,7 @@ import { selectAdaptiveBackgroundMusic } from './src/server/adaptiveMusicStrateg
 import type { HighlightBoardOptions } from './src/server/highlightBoards';
 import { generateKaraokeCaptionAss } from './src/server/karaokeCaptions';
 import { buildMotionFilter, generateSceneSoundEffect, motionSoundSpecForBeat } from './src/server/motionSoundRenderer';
-import { getLearningSignals, recordHookVariants, recordPipelineEvent, recordPipelineRun, recordAutopilotPipelineRun, recordRetentionMetric, recordQaRepairTelemetry, updatePipelineRunStatus, buildAutopilotPreflightPlan, sanitizePipelineTelemetryMessage, type AutopilotPreflightStage } from './src/server/pipelineTelemetry';
+import { getLearningSignals, getAutopilotPreflightHistory, recordHookVariants, recordPipelineEvent, recordPipelineRun, recordAutopilotPipelineRun, recordRetentionMetric, recordQaRepairTelemetry, updatePipelineRunStatus, buildAutopilotPreflightPlan, sanitizePipelineTelemetryMessage, type AutopilotPreflightStage } from './src/server/pipelineTelemetry';
 import { buildShortsEditorQaRevisionInstruction, evaluateRenderedShort, evaluateShortStoryboard, hasNarrationWithinWordRanges, shouldBlockQa } from './src/server/shortsEditorQa';
 import { buildVisualAnalysisUnavailableReport, buildVisualSemanticReport, parseCompleteVisualSemanticResponse, type VisualSemanticReport, type VisualSemanticSample } from './src/server/shortsVisualSemanticQa';
 import { applyQaRepairAssets, buildQaRepairFailureReport, executeQaRepairOnce, QaRepairCancelledError, resolveUniqueQaRepairAssets, selectQaRepairCandidates, validatedPexelsRepairMetadata } from './src/server/qaRepair';
@@ -9390,6 +9390,28 @@ setInterval(() => {
 }, 30 * 1000);
 
 // API Endpoints for Autopilot Scheduler
+router.get('/autopilot/pipeline-history', async (req, res) => {
+  const requestedLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 30;
+  const limit = Number.isFinite(requestedLimit) ? Math.min(50, Math.max(1, Math.trunc(requestedLimit))) : 30;
+  try {
+    const entries = await getAutopilotPreflightHistory(limit);
+    if (!entries) {
+      return res.status(503).json({
+        success: false,
+        error: 'Historia pipeline jest niedostępna: skonfiguruj SUPABASE_URL i klucz service-role po stronie serwera.'
+      });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ success: true, entries });
+  } catch (error) {
+    console.error('[Autopilot Pipeline History] Odczyt historii nie powiódł się:', sanitizePipelineTelemetryMessage(error instanceof Error ? error.message : error, 300));
+    return res.status(503).json({
+      success: false,
+      error: 'Nie udało się odczytać historii preflight z Supabase.'
+    });
+  }
+});
+
 router.get(['/autopilot/scheduler', '/autopilot/scheduler/status'], async (req, res) => {
   await recoverLegacyFailedAutopilotArticle();
   const nextRun = getNextScheduledRun(schedulerState.dailySlots);
