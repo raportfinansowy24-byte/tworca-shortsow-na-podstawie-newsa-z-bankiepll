@@ -88,7 +88,8 @@ import { buildStockClipSamplingFilter, isTrustedStockVideoDownloadUrl, stockClip
 import { cleanStockSearchQuery, scoreStockCandidateSoftAvoidance } from './src/server/stockCandidatePolicy';
 import { buildSourceEvidenceVisual, fillMissingSourceEvidence, resolveStockWithEvidenceFallback, resolveStockWithVerifiedEvidenceFallback } from './src/server/sourceEvidenceVisual';
 import { buildBankierSourceEvidenceText, extractBankierRssArticleText, fetchBankierArticleText } from './src/server/bankierArticleText';
-import { findLegacyFailedAutopilotArticleUrl, getAutopilotRetryDeferredUntil, getNextPendingAutopilotRetry, isAutopilotRetryDue, isAutopilotRetryExhausted, isPermanentAutopilotSourceError, isTransientAutopilotProviderError, isAutopilotArticlePermanentlyBlocked, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
+import { selectAccessibleAutopilotArticle } from './src/server/autopilotArticleSelection';
+import { findLegacyFailedAutopilotArticleUrl, getAutopilotRetryDeferredUntil, getNextPendingAutopilotRetry, getAutopilotFailureQueueOptions, isAutopilotRetryDue, isAutopilotRetryExhausted, isPermanentAutopilotSourceError, isAutopilotArticlePermanentlyBlocked, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
 import { GEMINI_PRIMARY_MODEL, getGeminiApiKeys, getRotatedGeminiApiKeys, getGeminiFallbackModels, withGeminiModelFallback } from './src/server/modelRouting';
 import { fetchOfferCatalogCategory, resolveOfferCatalogSourceBase } from './src/server/offerCatalogFetch';
 import { GEMINI_NARRATION_REVISION_BUDGET_MS, GEMINI_REQUEST_BUDGET_MS, getGeminiHttpOptions, getGeminiRemainingBudgetMs } from './src/server/geminiRequestPolicy';
@@ -8746,10 +8747,7 @@ function queueFailedAutopilotArticle(
     retryPayloadJobId,
     now,
     {
-      countFailure: !isTransientAutopilotProviderError(error),
-      transient: isTransientAutopilotProviderError(error),
-      deferMs: isTransientAutopilotProviderError(error) ? 6 * 60 * 60 * 1000 : 0,
-      ...(isPermanentAutopilotSourceError(error) ? { terminalReason: 'source_access_denied' as const } : {})
+      ...getAutopilotFailureQueueOptions(error)
     }
   );
   const entry = schedulerState.retryQueue.find((item) => item.article.link === retryArticle.link);
@@ -8882,6 +8880,8 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
   const pipelineRunId = `run_autopilot_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   let pipelineStage: AutopilotPreflightStage = 'article_selection';
   let pipelineSelectionSource = '';
+  let sourceSelectionFailurePersisted = false;
+  let permanentSourceSelectionExhausted = false;
 
   const persistAutopilotPreflight = async (status: 'queued' | 'failed', error?: unknown) => {
     const plan = buildAutopilotPreflightPlan({
@@ -8938,45 +8938,48 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
       if (!articles || articles.length === 0) {
         throw new Error('Brak artykułów z portalu Bankier.pl do przetworzenia.');
       }
-      const maxSourceAttempts = Math.min(3, articles.length);
-      let lastSourceError: unknown;
-      let selected = false;
-      for (let sourceAttempt = 0; sourceAttempt < maxSourceAttempts; sourceAttempt += 1) {
-        const eligibleArticles = articles.filter((article: any) =>
-          !isAutopilotArticlePermanentlyBlocked(
-            String(article?.link || article?.url || ''),
-            schedulerState.retryQueue || []
-          )
-        );
-        if (eligibleArticles.length === 0) break;
-        const selection = await selectMostViralBankierArticle(eligibleArticles);
-        candidate = selection.selectedArticle;
-        viralityScore = selection.viralityScore;
-        selectionSource = selection.selectionSource;
-        selectedCandidate = candidate;
-        cachedCandidateDecision = null;
-        pipelineSelectionSource = selectionSource;
-        pipelineStage = 'storyboard_generation';
-        await persistAutopilotPreflight('queued');
-        const rssArticleSource = extractBankierRssArticleText(String(candidate.articleText || ''));
-        try {
-          articleSource = rssArticleSource || await fetchBankierArticleText(String(candidate.link || ''));
-          selected = true;
-          break;
-        } catch (sourceError) {
-          lastSourceError = sourceError;
-          const sourceMessage = sourceError instanceof Error ? sourceError.message : String(sourceError);
-          if (!isPermanentAutopilotSourceError(sourceMessage)) throw sourceError;
-          console.warn('[Autopilot] Źródło zwróciło trwałe 403; pomijam artykuł i wybieram następny (' + (sourceAttempt + 1) + '/' + maxSourceAttempts + ').');
-          queueFailedAutopilotArticle(candidate, sourceMessage);
+      const selectedSource = await selectAccessibleAutopilotArticle({
+        articles,
+        maxSourceAttempts: 3,
+        isBlocked: (articleUrl) => isAutopilotArticlePermanentlyBlocked(articleUrl, schedulerState.retryQueue || []),
+        selectCandidate: (eligibleArticles) => selectMostViralBankierArticle(eligibleArticles),
+        extractRssArticleText: extractBankierRssArticleText,
+        fetchArticleText: fetchBankierArticleText,
+        isPermanentSourceError: isPermanentAutopilotSourceError,
+        onCandidateSelected: async (selection) => {
+          candidate = selection.selectedArticle;
+          viralityScore = selection.viralityScore;
+          selectionSource = selection.selectionSource;
+          selectedCandidate = candidate;
+          cachedCandidateDecision = null;
+          pipelineSelectionSource = selectionSource;
+          pipelineStage = 'storyboard_generation';
+          await persistAutopilotPreflight('queued');
+        },
+        onPermanentSourceFailure: (failedArticle, sourceMessage) => {
+          console.warn('[Autopilot] Źródło zwróciło trwałe 403; pomijam artykuł i wybieram następny.');
+          queueFailedAutopilotArticle(failedArticle, sourceMessage);
+        },
+        onFailure: async (sourceError) => {
+          const message = sourceError instanceof Error ? sourceError.message : String(sourceError);
+          const telemetryError = sanitizePipelineTelemetryMessage(message);
+          sourceSelectionFailurePersisted = true;
+          permanentSourceSelectionExhausted = isPermanentAutopilotSourceError(message);
+          await persistAutopilotPreflight('failed', telemetryError);
+          await updatePipelineRunStatus(pipelineRunId, 'failed', undefined, {
+            quality_gate: { status: 'failed', stage: pipelineStage, preflight: true, error: telemetryError }
+          });
+          void recordPipelineEvent({
+            runId: pipelineRunId,
+            eventType: 'render_failed',
+            payload: { stage: pipelineStage, preflight: true, error: telemetryError, slotTrigger }
+          });
         }
-      }
-      if (!selected) {
-        const detail = lastSourceError instanceof Error ? lastSourceError.message : String(lastSourceError || '');
-        throw new Error(detail
-          ? 'Nie udało się pobrać treści żadnego z maksymalnie ' + maxSourceAttempts + ' wybranych artykułów. Ostatni błąd: ' + detail
-          : 'Brak dostępnych artykułów Bankier.pl po odfiltrowaniu źródeł trwale niedostępnych.');
-      }
+      });
+      candidate = selectedSource.candidate;
+      viralityScore = selectedSource.viralityScore;
+      selectionSource = selectedSource.selectionSource;
+      articleSource = selectedSource.articleSource;
     }
     candidate = { ...candidate, articleText: articleSource.text, articleTextSource: articleSource.source };
     selectedCandidate = candidate;
@@ -9346,18 +9349,22 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
     const message = err instanceof Error ? err.message : String(err);
     const telemetryError = sanitizePipelineTelemetryMessage(message);
     console.error('❌ [Autopilot 4x/dobę] Błąd wykonywania cyklu:', err);
-    await persistAutopilotPreflight('failed', telemetryError);
-    await updatePipelineRunStatus(pipelineRunId, 'failed', selectedJobId, {
-      quality_gate: { status: 'failed', stage: pipelineStage, preflight: true, error: telemetryError }
-    });
-    void recordPipelineEvent({
-      runId: pipelineRunId,
-      jobId: selectedJobId,
-      eventType: 'render_failed',
-      payload: { stage: pipelineStage, preflight: true, error: telemetryError, slotTrigger }
-    });
+    if (!sourceSelectionFailurePersisted) {
+      await persistAutopilotPreflight('failed', telemetryError);
+      await updatePipelineRunStatus(pipelineRunId, 'failed', selectedJobId, {
+        quality_gate: { status: 'failed', stage: pipelineStage, preflight: true, error: telemetryError }
+      });
+      void recordPipelineEvent({
+        runId: pipelineRunId,
+        jobId: selectedJobId,
+        eventType: 'render_failed',
+        payload: { stage: pipelineStage, preflight: true, error: telemetryError, slotTrigger }
+      });
+    }
     if (selectedCandidate) {
-      queueFailedAutopilotArticle(selectedCandidate, message, selectedJobId);
+      if (!permanentSourceSelectionExhausted) {
+        queueFailedAutopilotArticle(selectedCandidate, message, selectedJobId);
+      }
     } else {
       schedulerState.lastRunStatus = 'failed';
       schedulerState.lastRunTime = new Date().toISOString();
