@@ -1,10 +1,13 @@
 import React from 'react';
 import { AlertTriangle, CheckCircle2, Clock3, ExternalLink, Film, Pause, Play, RefreshCw } from 'lucide-react';
-import type { AutopilotSchedulerState } from '../types';
+import type { AutopilotPreflightHistoryEntry, AutopilotSchedulerState } from '../types';
 import { MAX_AUTOPILOT_ARTICLE_FAILURES } from '../config/autopilotLimits';
 
 interface AutonomousShortsDashboardProps {
   state: AutopilotSchedulerState | null;
+  preflightHistory: AutopilotPreflightHistoryEntry[];
+  preflightHistoryLoading: boolean;
+  preflightHistoryError?: string | null;
   loading: boolean;
   error?: string | null;
   onToggle: () => void;
@@ -46,7 +49,7 @@ function statusLabel(status?: string): string {
   }
 }
 
-export const AutonomousShortsDashboard: React.FC<AutonomousShortsDashboardProps> = ({ state, loading, error, onToggle, onRunOnce, runOnceLoading, onRetryFailed, onRetryArticle, onRemoveRetry, retryLoading, retryingArticleLink, removingArticleLink }) => {
+export const AutonomousShortsDashboard: React.FC<AutonomousShortsDashboardProps> = ({ state, preflightHistory, preflightHistoryLoading, preflightHistoryError, loading, error, onToggle, onRunOnce, runOnceLoading, onRetryFailed, onRetryArticle, onRemoveRetry, retryLoading, retryingArticleLink, removingArticleLink }) => {
   const enabled = Boolean(state?.enabled);
   const runOnceDisabled = !state || runOnceLoading || state.lastRunStatus === 'running';
   const history = state?.history || [];
@@ -237,6 +240,41 @@ export const AutonomousShortsDashboard: React.FC<AutonomousShortsDashboardProps>
               </div>
             </section>
           )}
+
+          <section className="rounded-2xl border border-rose-500/20 bg-slate-900 p-5 sm:p-6" aria-live="polite">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-bold text-white">Nieudane preflighty — bez utworzenia renderu</h2>
+                <p className="text-xs text-slate-400">Trwały zapis z Supabase. Te wpisy nie mają przypisanego zadania renderującego.</p>
+              </div>
+              <span className="text-xs text-slate-500">{preflightHistory.length} wpisów</span>
+            </div>
+            {preflightHistoryError && preflightHistory.length === 0 ? (
+              <p className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm text-amber-200">{preflightHistoryError}</p>
+            ) : preflightHistoryLoading && preflightHistory.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-700 p-4 text-center text-sm text-slate-400">Pobieram historię preflight…</p>
+            ) : preflightHistory.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-700 p-4 text-center text-sm text-slate-400">Brak zapisanych nieudanych preflightów bez render joba.</p>
+            ) : (
+              <div className="space-y-3">
+                {preflightHistory.slice(0, 10).map((entry) => (
+                  <article key={entry.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <AlertTriangle className="h-3.5 w-3.5 text-rose-300" />
+                      <span className="font-semibold text-rose-200">Preflight nieudany</span>
+                      <span className="text-slate-500">{formatDate(entry.createdAt)}</span>
+                      <span className="text-slate-500">Etap: {entry.stage}</span>
+                      <span className="text-slate-500">Wyzwalacz: {entry.slotTrigger}</span>
+                    </div>
+                    <p className="mt-2 text-sm font-semibold text-white">{entry.title}</p>
+                    {entry.error && <p className="mt-1 break-words text-xs text-rose-300">{entry.error}</p>}
+                    {entry.articleUrl && <a className="mt-2 inline-flex text-xs text-indigo-300 hover:text-indigo-200" href={entry.articleUrl} target="_blank" rel="noreferrer">Otwórz artykuł źródłowy</a>}
+                  </article>
+                ))}
+              </div>
+            )}
+            {preflightHistoryError && preflightHistory.length > 0 && <p className="mt-3 text-xs text-amber-300">Odświeżenie nie powiodło się: {preflightHistoryError}. Pokazuję ostatnio pobrane wpisy.</p>}
+          </section>
 
           <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6">
             <div className="mb-4 flex items-center justify-between gap-3">
