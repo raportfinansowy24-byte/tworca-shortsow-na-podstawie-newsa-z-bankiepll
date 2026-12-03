@@ -215,7 +215,7 @@ assert.equal(
   false,
   'malformed AI script output is a failed run, not a provider outage eligible for endless cooldown retries'
 );
-const deferredQueue = recordAutopilotFailure(queue, article, transientProviderFailure, undefined, '2026-12-02T12:00:00.000Z', { countFailure: false, deferMs: 6 * 60 * 60 * 1000 });
+const deferredQueue = recordAutopilotFailure(queue, article, transientProviderFailure, undefined, '2026-12-02T12:00:00.000Z', { countFailure: false, transient: true, deferMs: 6 * 60 * 60 * 1000 });
 assert.equal(deferredQueue[0].failedAttempts, 1, 'provider outage must not consume editorial failure budget');
 assert.equal(deferredQueue[0].transientAttempts, 1, 'transient failures use a separate bounded counter');
 let boundedTransientQueue = deferredQueue;
