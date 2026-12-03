@@ -346,6 +346,17 @@ export interface ViralityScore {
   rationale: string;
 }
 
+export interface AutopilotPreflightHistoryEntry {
+  id: string;
+  createdAt: string;
+  title: string;
+  stage: string;
+  slotTrigger: string;
+  articleUrl: string | null;
+  error: string | null;
+  source: 'autopilot' | 'autopilot-test';
+}
+
 export interface AutopilotRunRecord {
   id: string;
   timestamp: string;
