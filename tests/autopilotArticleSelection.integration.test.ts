@@ -199,6 +199,18 @@ function queuePermanentFailure(queue: AutopilotRetryEntry[], failedArticle: Test
   assert.ok(jobIdCreation > qaGate, 'jobId nie może powstać przed PASS storyboardu');
   assert.ok(jobStoreInsert > jobIdCreation, 'wpis do jobsStore powstaje dopiero po bramce QA');
   assert.ok(rendererStart > jobStoreInsert, 'renderer startuje dopiero po pozytywnej kontroli QA i utworzeniu joba');
+
+  const sourceFailureCallbackStart = serverSource.indexOf('onFailure: async (sourceError) => {');
+  const sourceFailureCallbackEnd = serverSource.indexOf('\n        }\n      });', sourceFailureCallbackStart);
+  const sourceFailureCallback = serverSource.slice(sourceFailureCallbackStart, sourceFailureCallbackEnd);
+  assert.match(sourceFailureCallback, /await persistAutopilotPreflight\('failed', telemetryError\)/);
+  assert.match(sourceFailureCallback, /updatePipelineRunStatus\(pipelineRunId, 'failed', undefined,/);
+  assert.match(sourceFailureCallback, /preflight: true/);
+
+  const retryQueueFunctionStart = serverSource.indexOf('function queueFailedAutopilotArticle(');
+  const retryQueueFunctionEnd = serverSource.indexOf('\nfunction markAutopilotArticleCompleted', retryQueueFunctionStart);
+  const retryQueueFunction = serverSource.slice(retryQueueFunctionStart, retryQueueFunctionEnd);
+  assert.match(retryQueueFunction, /getAutopilotFailureQueueOptions\(error\)/, 'produkcja musi używać tej samej testowanej polityki cooldownu');
 }
 
 console.log('Autopilot article selection integration tests passed');
