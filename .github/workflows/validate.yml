@@ -56,6 +56,8 @@ jobs:
         run: npm run test:highlight-boards
       - name: Autopilot retry queue and bounded QA repair tests
         run: npm run test:autopilot-retry
+      - name: Auto-Pilot 403 → skip → next article preflight integration tests
+        run: npm run test:autopilot-article-selection
       - name: Durable Auto-Pilot preflight telemetry tests
         run: npm run test:pipeline-telemetry
       - name: Telegram approval and revision tests
