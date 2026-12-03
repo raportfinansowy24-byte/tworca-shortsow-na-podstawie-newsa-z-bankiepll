@@ -178,7 +178,6 @@ export interface AutopilotPipelineRunRecord {
   status: 'queued' | 'rendering' | 'completed' | 'failed' | 'cancelled';
 }
 
-/** Persist non-Finance-v2 Auto-Pilot runs in the same durable pipeline history. */
 export interface AutopilotPreflightHistoryEntry {
   id: string;
   createdAt: string;
@@ -240,6 +239,7 @@ export async function getAutopilotPreflightHistory(limit = 30): Promise<Autopilo
     .slice(0, boundedLimit);
 }
 
+/** Persist non-Finance-v2 Auto-Pilot runs in the same durable pipeline history. */
 export async function recordAutopilotPipelineRun(run: AutopilotPipelineRunRecord): Promise<void> {
   try {
     const supabase = getClient();
