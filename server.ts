@@ -8747,6 +8747,7 @@ function queueFailedAutopilotArticle(
     now,
     {
       countFailure: !isTransientAutopilotProviderError(error),
+      transient: isTransientAutopilotProviderError(error),
       deferMs: isTransientAutopilotProviderError(error) ? 6 * 60 * 60 * 1000 : 0,
       ...(isPermanentAutopilotSourceError(error) ? { terminalReason: 'source_access_denied' as const } : {})
     }

@@ -3,6 +3,7 @@ import { MAX_AUTOPILOT_ARTICLE_FAILURES } from '../config/autopilotLimits';
 export { MAX_AUTOPILOT_ARTICLE_FAILURES };
 export const MAX_STORYBOARD_QA_REPAIR_ATTEMPTS = 3;
 export const MAX_AUTOPILOT_RETRY_QUEUE_SIZE = 50;
+export const MAX_AUTOPILOT_TRANSIENT_RETRIES = 3;
 
 export interface RetryableAutopilotArticle {
   title: string;
@@ -27,7 +28,9 @@ export interface AutopilotRetryEntry {
   lastFailedJobId?: string;
   retryPayloadJobId?: string;
   deferredUntil?: string;
-  terminalReason?: 'source_access_denied';
+  /** Consecutive transient provider failures; separate from editorial/full-run failures. */
+  transientAttempts?: number;
+  terminalReason?: 'source_access_denied' | 'transient_retry_limit';
 }
 
 export function recordAutopilotFailure(
@@ -36,7 +39,7 @@ export function recordAutopilotFailure(
   error: string,
   jobId?: string,
   now = new Date().toISOString(),
-  options: { countFailure?: boolean; deferMs?: number; terminalReason?: 'source_access_denied' } = {}
+  options: { countFailure?: boolean; deferMs?: number; transient?: boolean; terminalReason?: 'source_access_denied' | 'transient_retry_limit' } = {}
 ): AutopilotRetryEntry[] {
   const key = String(article.link || article.title || '').trim();
   if (!key) return entries;
@@ -46,20 +49,24 @@ export function recordAutopilotFailure(
   );
   const countFailure = options.countFailure !== false;
   const failedAttempts = (previous?.failedAttempts || 0) + (countFailure ? 1 : 0);
+  const transientAttempts = (previous?.transientAttempts || 0) + (options.transient ? 1 : 0);
+  const transientLimitReached = transientAttempts >= MAX_AUTOPILOT_TRANSIENT_RETRIES;
+  const terminalReason = options.terminalReason || previous?.terminalReason || (transientLimitReached ? 'transient_retry_limit' : undefined);
   const deferredUntil = Number(options.deferMs) > 0
     ? new Date(Date.parse(now) + Number(options.deferMs)).toISOString()
     : undefined;
   const next: AutopilotRetryEntry = {
     article: { ...article },
     failedAttempts,
-    status: options.terminalReason || previous?.terminalReason || failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES ? 'exhausted' : 'pending',
+    status: terminalReason || failedAttempts >= MAX_AUTOPILOT_ARTICLE_FAILURES ? 'exhausted' : 'pending',
     lastError: String(error || 'Nieznany błąd').slice(0, 3000),
     firstFailedAt: previous?.firstFailedAt || now,
     lastFailedAt: now,
     ...(jobId ? { lastFailedJobId: jobId, retryPayloadJobId: jobId } : previous?.lastFailedJobId ? { lastFailedJobId: previous.lastFailedJobId } : {}),
     ...(!jobId && previous?.retryPayloadJobId ? { retryPayloadJobId: previous.retryPayloadJobId } : {}),
     ...(deferredUntil ? { deferredUntil } : previous?.deferredUntil ? { deferredUntil: previous.deferredUntil } : {}),
-    ...((options.terminalReason || previous?.terminalReason) ? { terminalReason: options.terminalReason || previous?.terminalReason } : {})
+    ...(transientAttempts > 0 ? { transientAttempts } : {}),
+    ...(terminalReason ? { terminalReason } : {})
   };
 
   return [next, ...entries.filter((entry) =>
