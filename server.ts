@@ -8979,7 +8979,9 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
       candidate = selectedSource.candidate;
       viralityScore = selectedSource.viralityScore;
       selectionSource = selectedSource.selectionSource;
-      articleSource = selectedSource.articleSource;    candidate = { ...candidate, articleText: articleSource.text, articleTextSource: articleSource.source };
+      articleSource = selectedSource.articleSource;
+    }
+    candidate = { ...candidate, articleText: articleSource.text, articleTextSource: articleSource.source };
     selectedCandidate = candidate;
     cachedCandidateDecision = null;
     pipelineSelectionSource = selectionSource;
