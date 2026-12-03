@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { AutopilotSchedulerState, JobStatusResponse, Scene } from '../types';
+import type { AutopilotPreflightHistoryEntry, AutopilotSchedulerState, JobStatusResponse, Scene } from '../types';
 import { openJobEventSource } from '../utils/jobEventSource';
 import { AutonomousShortsDashboard } from './AutonomousShortsDashboard';
 import { normalizeStoryboardScenes } from '../utils/storyboardPreview';
@@ -18,6 +18,9 @@ export const AiViralAutoPilot: React.FC<AiViralAutoPilotProps> = ({ onLoadScript
   const [retryingArticleLink, setRetryingArticleLink] = useState<string | null>(null);
   const [removingArticleLink, setRemovingArticleLink] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [preflightHistory, setPreflightHistory] = useState<AutopilotPreflightHistoryEntry[]>([]);
+  const [preflightHistoryLoading, setPreflightHistoryLoading] = useState(true);
+  const [preflightHistoryError, setPreflightHistoryError] = useState<string | null>(null);
   const [activeJob, setActiveJob] = useState<JobStatusResponse | null>(null);
   const lastNotifiedJobId = useRef<string | null>(null);
   const hasLoadedInitialState = useRef(false);
@@ -43,6 +46,28 @@ export const AiViralAutoPilot: React.FC<AiViralAutoPilotProps> = ({ onLoadScript
     const timer = window.setInterval(() => void refreshSchedulerState(), 15_000);
     return () => window.clearInterval(timer);
   }, [refreshSchedulerState]);
+
+  const refreshPreflightHistory = useCallback(async () => {
+    try {
+      const response = await fetch('/api/autopilot/pipeline-history?limit=30', { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok || data.success !== true || !Array.isArray(data.entries)) {
+        throw new Error(data.error || 'Nie udało się pobrać historii preflight.');
+      }
+      setPreflightHistory(data.entries as AutopilotPreflightHistoryEntry[]);
+      setPreflightHistoryError(null);
+    } catch (error) {
+      setPreflightHistoryError((error as Error).message || 'Historia preflight jest chwilowo niedostępna.');
+    } finally {
+      setPreflightHistoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPreflightHistory();
+    const timer = window.setInterval(() => void refreshPreflightHistory(), 15_000);
+    return () => window.clearInterval(timer);
+  }, [refreshPreflightHistory]);
 
   useEffect(() => {
     if (!schedulerState) return;
@@ -239,6 +264,9 @@ export const AiViralAutoPilot: React.FC<AiViralAutoPilotProps> = ({ onLoadScript
     <div className="space-y-5">
     <AutonomousShortsDashboard
       state={schedulerState}
+      preflightHistory={preflightHistory}
+      preflightHistoryLoading={preflightHistoryLoading}
+      preflightHistoryError={preflightHistoryError}
       loading={loading}
       runOnceLoading={runOnceLoading}
       error={loadError}
