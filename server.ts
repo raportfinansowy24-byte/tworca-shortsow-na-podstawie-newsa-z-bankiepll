@@ -8924,43 +8924,65 @@ async function executeAutonomousRun(slotTrigger = 'manual', explicitBaseUrl?: st
     let candidate: any;
     let viralityScore: ViralityScore;
     let selectionSource: string;
+    let articleSource: { text: string; source: string; characterCount: number };
     if (selectedRetryEntry) {
       candidate = selectedRetryEntry.article;
       viralityScore = calculateViralityScore(candidate.title, candidate.description || candidate.summary || '', candidate.category || 'Wiadomości');
       selectionSource = 'retry_queue';
       console.info('[Autopilot Retry] Wznawiam artykuł: ' + candidate.title + ' (przebieg ' + (selectedRetryEntry.failedAttempts + 1) + '/' + MAX_AUTOPILOT_ARTICLE_FAILURES + ').');
+      const rssArticleSource = extractBankierRssArticleText(String(candidate.articleText || ''));
+      articleSource = rssArticleSource || await fetchBankierArticleText(String(candidate.link || ''));
     } else {
       const articles = await fetchBankierArticlesInternal(schedulerState.category || 'wiadomosci', true);
       if (!articles || articles.length === 0) {
         throw new Error('Brak artykułów z portalu Bankier.pl do przetworzenia.');
       }
-      // Never select an article already marked as permanently inaccessible (e.g. HTTP 403).
-      const eligibleArticles = articles.filter((article: any) =>
-        !isAutopilotArticlePermanentlyBlocked(
-          String(article?.link || article?.url || ''),
-          schedulerState.retryQueue || []
-        )
-      );
-      if (eligibleArticles.length === 0) {
-        throw new Error('Brak dostępnych artykułów Bankier.pl: wszystkie znalezione źródła są już oznaczone jako niedostępne lub wyczerpane.');
+      const maxSourceAttempts = Math.min(3, articles.length);
+      let lastSourceError: unknown;
+      let selected = false;
+      for (let sourceAttempt = 0; sourceAttempt < maxSourceAttempts; sourceAttempt += 1) {
+        const eligibleArticles = articles.filter((article: any) =>
+          !isAutopilotArticlePermanentlyBlocked(
+            String(article?.link || article?.url || ''),
+            schedulerState.retryQueue || []
+          )
+        );
+        if (eligibleArticles.length === 0) break;
+        const selection = await selectMostViralBankierArticle(eligibleArticles);
+        candidate = selection.selectedArticle;
+        viralityScore = selection.viralityScore;
+        selectionSource = selection.selectionSource;
+        selectedCandidate = candidate;
+        cachedCandidateDecision = null;
+        pipelineSelectionSource = selectionSource;
+        pipelineStage = 'storyboard_generation';
+        await persistAutopilotPreflight('queued');
+        const rssArticleSource = extractBankierRssArticleText(String(candidate.articleText || ''));
+        try {
+          articleSource = rssArticleSource || await fetchBankierArticleText(String(candidate.link || ''));
+          selected = true;
+          break;
+        } catch (sourceError) {
+          lastSourceError = sourceError;
+          const sourceMessage = sourceError instanceof Error ? sourceError.message : String(sourceError);
+          if (!isPermanentAutopilotSourceError(sourceMessage)) throw sourceError;
+          console.warn('[Autopilot] Źródło zwróciło trwałe 403; pomijam artykuł i wybieram następny (' + (sourceAttempt + 1) + '/' + maxSourceAttempts + ').');
+          queueFailedAutopilotArticle(candidate, sourceMessage);
+        }
       }
-      const selection = await selectMostViralBankierArticle(eligibleArticles);
-      candidate = selection.selectedArticle;
-      viralityScore = selection.viralityScore;
-      selectionSource = selection.selectionSource;
+      if (!selected) {
+        const detail = lastSourceError instanceof Error ? lastSourceError.message : String(lastSourceError || '');
+        throw new Error(detail
+          ? 'Nie udało się pobrać treści żadnego z maksymalnie ' + maxSourceAttempts + ' wybranych artykułów. Ostatni błąd: ' + detail
+          : 'Brak dostępnych artykułów Bankier.pl po odfiltrowaniu źródeł trwale niedostępnych.');
+      }
     }
+    candidate = { ...candidate, articleText: articleSource.text, articleTextSource: articleSource.source };
     selectedCandidate = candidate;
     cachedCandidateDecision = null;
     pipelineSelectionSource = selectionSource;
     pipelineStage = 'storyboard_generation';
     await persistAutopilotPreflight('queued');
-
-    // RSS descriptions are only short teasers, not adequate evidence for eight factual scenes.
-    // Fetch the canonical Bankier article before spending tokens on storyboard generation.
-    const rssArticleSource = extractBankierRssArticleText(String(candidate.articleText || ''));
-    const articleSource = rssArticleSource || await fetchBankierArticleText(String(candidate.link || ''));
-    candidate = { ...candidate, articleText: articleSource.text, articleTextSource: articleSource.source };
-    selectedCandidate = candidate;
     console.info('[Bankier Article] Pobrano pełną treść artykułu: source=' + articleSource.source + ' chars=' + articleSource.characterCount + '.');
     const articleContext = `Tytuł artykułu z Bankier.pl: "${candidate.title}"\nPodsumowanie RSS: ${candidate.description || candidate.summary || ''}\nKategoria: ${candidate.category}\nPełna treść artykułu do weryfikacji faktów:\n${articleSource.text}`;
 
