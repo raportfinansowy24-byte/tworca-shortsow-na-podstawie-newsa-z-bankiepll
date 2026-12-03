@@ -81,7 +81,7 @@ function queuePermanentFailure(queue: AutopilotRetryEntry[], failedArticle: Test
       return fullText;
     },
     isPermanentSourceError: isPermanentAutopilotSourceError,
-    onCandidateSelected: ({ selectedArticle }) => selectedTitles.push(selectedArticle.title),
+    onCandidateSelected: ({ selectedArticle }) => { selectedTitles.push(selectedArticle.title); },
     onPermanentSourceFailure: (failedArticle, error) => {
       retryQueue = queuePermanentFailure(retryQueue, failedArticle, error);
     },
