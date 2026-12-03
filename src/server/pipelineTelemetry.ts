@@ -179,6 +179,67 @@ export interface AutopilotPipelineRunRecord {
 }
 
 /** Persist non-Finance-v2 Auto-Pilot runs in the same durable pipeline history. */
+export interface AutopilotPreflightHistoryEntry {
+  id: string;
+  createdAt: string;
+  title: string;
+  stage: string;
+  slotTrigger: string;
+  articleUrl: string | null;
+  error: string | null;
+  source: 'autopilot' | 'autopilot-test';
+}
+
+/** Reject unrelated rows, linked render jobs, and non-preflight failures before exposing history. */
+export function mapAutopilotPreflightHistoryRow(value: unknown): AutopilotPreflightHistoryEntry | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  if (row.status !== 'failed' || (row.job_id !== null && row.job_id !== undefined && row.job_id !== '')) return null;
+  if (row.source !== 'autopilot' && row.source !== 'autopilot-test') return null;
+  const plan = row.plan && typeof row.plan === 'object' && !Array.isArray(row.plan)
+    ? row.plan as Record<string, unknown>
+    : null;
+  if (!plan || plan.phase !== 'preflight') return null;
+  const id = typeof row.id === 'string' ? row.id : '';
+  const createdAt = typeof row.created_at === 'string' ? row.created_at : '';
+  if (!id || !createdAt) return null;
+  const cleanText = (input: unknown, limit: number) => typeof input === 'string'
+    ? sanitizePipelineTelemetryMessage(input, limit).trim() || null
+    : null;
+  return {
+    id,
+    createdAt,
+    title: cleanText(row.title, 180) || 'Nieudany preflight Auto-Pilot',
+    stage: cleanText(plan.stage, 80) || 'unknown',
+    slotTrigger: cleanText(plan.slotTrigger, 80) || 'unknown',
+    articleUrl: safeAutopilotArticleUrl(typeof plan.articleUrl === 'string' ? plan.articleUrl : undefined),
+    error: cleanText(plan.error, 600),
+    source: row.source
+  };
+}
+
+/** Read failed preflights through the server-side service-role client; browser access stays behind app auth. */
+export async function getAutopilotPreflightHistory(limit = 30): Promise<AutopilotPreflightHistoryEntry[] | null> {
+  const supabase = getClient();
+  if (!supabase) return null;
+  const boundedLimit = Math.min(50, Math.max(1, Math.trunc(limit) || 30));
+  const { data, error } = await supabase
+    .from('short_pipeline_runs')
+    .select('id,job_id,source,status,title,plan,created_at')
+    .in('source', ['autopilot', 'autopilot-test'])
+    .eq('status', 'failed')
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (error) {
+    warnError('getAutopilotPreflightHistory', error);
+    throw new Error('Nie udało się odczytać historii preflight z Supabase.');
+  }
+  return (data || [])
+    .map((row) => mapAutopilotPreflightHistoryRow(row))
+    .filter((row): row is AutopilotPreflightHistoryEntry => row !== null)
+    .slice(0, boundedLimit);
+}
+
 export async function recordAutopilotPipelineRun(run: AutopilotPipelineRunRecord): Promise<void> {
   try {
     const supabase = getClient();
