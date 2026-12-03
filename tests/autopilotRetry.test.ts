@@ -217,6 +217,21 @@ assert.equal(
 );
 const deferredQueue = recordAutopilotFailure(queue, article, transientProviderFailure, undefined, '2026-12-02T12:00:00.000Z', { countFailure: false, deferMs: 6 * 60 * 60 * 1000 });
 assert.equal(deferredQueue[0].failedAttempts, 1, 'provider outage must not consume editorial failure budget');
+assert.equal(deferredQueue[0].transientAttempts, 1, 'transient failures use a separate bounded counter');
+let boundedTransientQueue = deferredQueue;
+for (let attempt = 2; attempt <= 3; attempt += 1) {
+  boundedTransientQueue = recordAutopilotFailure(
+    boundedTransientQueue, article, transientProviderFailure, undefined,
+    '2026-12-02T' + String(12 + attempt).padStart(2, '0') + ':00:00.000Z',
+    { countFailure: false, transient: true, deferMs: 6 * 60 * 60 * 1000 }
+  );
+}
+assert.equal(boundedTransientQueue[0].failedAttempts, 1, 'transient failures do not consume the editorial failure budget');
+assert.equal(boundedTransientQueue[0].transientAttempts, 3, 'transient retry counter is capped at three');
+assert.equal(boundedTransientQueue[0].status, 'exhausted', 'repeated transient failures stop automatic retries');
+assert.equal(boundedTransientQueue[0].terminalReason, 'transient_retry_limit');
+assert.equal(getNextPendingAutopilotRetry(boundedTransientQueue), null, 'transient retry exhaustion cannot loop indefinitely');
+assert.equal(isAutopilotArticlePermanentlyBlocked(article.link, boundedTransientQueue), true, 'exhausted transient source is not automatically reselected');
 assert.equal(deferredQueue[0].status, 'pending');
 assert.equal(isAutopilotRetryDue(deferredQueue[0], Date.parse('2026-12-02T13:00:00.000Z')), false);
 assert.equal(isAutopilotRetryDue(deferredQueue[0], Date.parse('2026-12-02T18:00:00.000Z')), true);
