@@ -89,7 +89,7 @@ import { cleanStockSearchQuery, scoreStockCandidateSoftAvoidance } from './src/s
 import { buildSourceEvidenceVisual, fillMissingSourceEvidence, resolveStockWithEvidenceFallback, resolveStockWithVerifiedEvidenceFallback } from './src/server/sourceEvidenceVisual';
 import { buildBankierSourceEvidenceText, extractBankierRssArticleText, fetchBankierArticleText } from './src/server/bankierArticleText';
 import { selectAccessibleAutopilotArticle } from './src/server/autopilotArticleSelection';
-import { findLegacyFailedAutopilotArticleUrl, getAutopilotRetryDeferredUntil, getNextPendingAutopilotRetry, isAutopilotRetryDue, isAutopilotRetryExhausted, isPermanentAutopilotSourceError, isTransientAutopilotProviderError, isAutopilotArticlePermanentlyBlocked, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
+import { findLegacyFailedAutopilotArticleUrl, getAutopilotRetryDeferredUntil, getNextPendingAutopilotRetry, getAutopilotFailureQueueOptions, isAutopilotRetryDue, isAutopilotRetryExhausted, isPermanentAutopilotSourceError, isTransientAutopilotProviderError, isAutopilotArticlePermanentlyBlocked, MAX_AUTOPILOT_ARTICLE_FAILURES, MAX_STORYBOARD_QA_REPAIR_ATTEMPTS, normalizeAutopilotRetryQueue, recordAutopilotFailure, repairUntilPass, resolveAutopilotRetry, isCompatibleNarrationRetryCache, type AutopilotRetryEntry, type RetryableAutopilotArticle, type NarrationRetryCacheMetadata } from './src/server/autopilotRetry';
 import { GEMINI_PRIMARY_MODEL, getGeminiApiKeys, getRotatedGeminiApiKeys, getGeminiFallbackModels, withGeminiModelFallback } from './src/server/modelRouting';
 import { fetchOfferCatalogCategory, resolveOfferCatalogSourceBase } from './src/server/offerCatalogFetch';
 import { GEMINI_NARRATION_REVISION_BUDGET_MS, GEMINI_REQUEST_BUDGET_MS, getGeminiHttpOptions, getGeminiRemainingBudgetMs } from './src/server/geminiRequestPolicy';
@@ -8747,10 +8747,7 @@ function queueFailedAutopilotArticle(
     retryPayloadJobId,
     now,
     {
-      countFailure: !isTransientAutopilotProviderError(error),
-      transient: isTransientAutopilotProviderError(error),
-      deferMs: isTransientAutopilotProviderError(error) ? 6 * 60 * 60 * 1000 : 0,
-      ...(isPermanentAutopilotSourceError(error) ? { terminalReason: 'source_access_denied' as const } : {})
+      ...getAutopilotFailureQueueOptions(error)
     }
   );
   const entry = schedulerState.retryQueue.find((item) => item.article.link === retryArticle.link);
