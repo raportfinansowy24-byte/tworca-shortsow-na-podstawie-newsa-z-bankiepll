@@ -154,6 +154,24 @@ export function isPermanentAutopilotSourceError(error: string): boolean {
   return /Bankier\.pl zwrócił HTTP\s*403 podczas pobierania pełnej treści artykułu/iu.test(String(error || ''));
 }
 
+export interface AutopilotFailureQueueOptions {
+  countFailure: boolean;
+  transient: boolean;
+  deferMs: number;
+  terminalReason?: 'source_access_denied';
+}
+
+/** Keep permanent access denials terminal and provider outages on a bounded six-hour retry cooldown. */
+export function getAutopilotFailureQueueOptions(error: string): AutopilotFailureQueueOptions {
+  const transient = isTransientAutopilotProviderError(error);
+  return {
+    countFailure: !transient,
+    transient,
+    deferMs: transient ? 6 * 60 * 60 * 1000 : 0,
+    ...(isPermanentAutopilotSourceError(error) ? { terminalReason: 'source_access_denied' as const } : {})
+  };
+}
+
 export function isTransientAutopilotProviderError(error: string): boolean {
   // HTTP 403 is an access/permission denial, not a transient provider outage.
   return /HTTP\s*(?:408|425|429|5\d\d)|timeout|timed?\s*out|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|fetch failed|network error|provider.*(?:unavailable|overload|rate.?limit)/iu.test(String(error || ''));
