@@ -3285,7 +3285,11 @@ Zwróć wyłącznie JSON: {"revisions":[{"sceneIndex":0,"voiceover_text":"zmieni
       let sceneDuration = plannedSceneDurations[index];
       let captionDuration = sceneDuration;
       const sceneTiming = ttsEnabled ? narrationSceneTimings[index] : null;
-      const sceneWordTimings = sceneTiming?.wordTimings || [];
+      const sceneWordTimings = ttsEnabled
+        ? sceneTiming?.wordTimings || []
+        : speechText.length > 0
+          ? generateEstimatedWordTimings(speechText, captionDuration)
+          : [];
       if (ttsEnabled && speechText.length > 0) {
         if (!sceneTiming) throw new Error(`Brakuje znaczników czasu pełnego lektora dla sceny ${sceneNum}.`);
         captionDuration = sceneTiming.duration;
