@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -26,8 +26,13 @@ assert.match(ass, /Dialogue: 0,/);
 assert.match(ass, /Dialogue: 1,/);
 
 const root = process.cwd();
-const font = resolve(root, 'fonts/Montserrat-Black.ttf');
-assert.ok(readFileSync(font).byteLength > 1000, 'Montserrat Black font must exist in ./fonts');
+const fontCandidates = [
+  resolve(root, 'fonts/Montserrat-Black.ttf'),
+  resolve(root, 'assets/fonts/Montserrat-Black.ttf'),
+];
+const font = fontCandidates.find((candidate) => existsSync(candidate));
+assert.ok(font, `Montserrat Black font must exist in one of: ${fontCandidates.join(', ')}`);
+assert.ok(readFileSync(font).byteLength > 1000, 'Montserrat Black font must be a non-empty tracked asset');
 const dir = mkdtempSync(join(tmpdir(), 'r24-karaoke-'));
 mkdirSync(join(dir, 'fonts'));
 cpSync(font, join(dir, 'fonts', 'Montserrat-Black.ttf'));
