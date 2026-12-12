@@ -1252,6 +1252,7 @@ const TEMP_DIR = path.join(WORK_DIR, 'temp');
 const EXPORTS_DIR = path.join(WORK_DIR, 'exports');
 const FONTS_DIR = path.join(WORK_DIR, 'fonts');
 const MONTSERRAT_BLACK_FONT_PATH = path.join(FONTS_DIR, 'Montserrat-Black.ttf');
+const BUNDLED_MONTSERRAT_BLACK_FONT_PATH = path.join(WORK_DIR, 'assets', 'fonts', 'Montserrat-Black.ttf');
 
 async function dispatchWebhook(value: string, body: string): Promise<void> {
   await postWebhook(value, body);
@@ -1928,6 +1929,11 @@ async function createTelegramRevisionJob(parentJobId: string, feedback: string):
 async function ensureMontserratBlackFont(): Promise<boolean> {
   if (fs.existsSync(MONTSERRAT_BLACK_FONT_PATH) && fs.statSync(MONTSERRAT_BLACK_FONT_PATH).size > 10000) return true;
   await fs.promises.mkdir(FONTS_DIR, { recursive: true });
+  if (fs.existsSync(BUNDLED_MONTSERRAT_BLACK_FONT_PATH) && fs.statSync(BUNDLED_MONTSERRAT_BLACK_FONT_PATH).size > 10000) {
+    await fs.promises.copyFile(BUNDLED_MONTSERRAT_BLACK_FONT_PATH, MONTSERRAT_BLACK_FONT_PATH);
+    console.info('[Captions] Montserrat Black copied from bundled asset:', MONTSERRAT_BLACK_FONT_PATH);
+    return true;
+  }
   const fontUrl = 'https://raw.githubusercontent.com/JulietaUla/Montserrat/master/fonts/ttf/Montserrat-Black.ttf';
   try {
     await downloadFile(fontUrl, MONTSERRAT_BLACK_FONT_PATH);
